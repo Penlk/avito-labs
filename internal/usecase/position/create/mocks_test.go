@@ -137,11 +137,12 @@ func (mr *MocktripRepositoryMockRecorder) GetById(ctx, tripID any) *gomock.Call 
 }
 
 // UpdateLastPositionAt mocks base method.
-func (m *MocktripRepository) UpdateLastPositionAt(ctx context.Context, tripID uuid.UUID, recordedAt time.Time) error {
+func (m *MocktripRepository) UpdateLastPositionAt(ctx context.Context, tripID uuid.UUID, recordedAt time.Time) (time.Time, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateLastPositionAt", ctx, tripID, recordedAt)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(time.Time)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // UpdateLastPositionAt indicates an expected call of UpdateLastPositionAt.

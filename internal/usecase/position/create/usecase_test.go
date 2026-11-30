@@ -44,7 +44,8 @@ func TestCreateCancelsPendingRequestAfterCommit(t *testing.T) {
 					committed = test.commitErr == nil
 					return test.commitErr
 				})
-			update := trips.EXPECT().UpdateLastPositionAt(txCtx, pos.TripId(), pos.RecordedAt()).Return(test.updateErr)
+			update := trips.EXPECT().UpdateLastPositionAt(txCtx, pos.TripId(), pos.RecordedAt()).
+				Return(pos.RecordedAt(), test.updateErr)
 			if test.updateErr == nil {
 				adder.EXPECT().Add(txCtx, pos).Return(stored, test.addErr).After(update)
 			}
@@ -103,7 +104,8 @@ func TestCreateClassifiesTripAfterConditionalUpdate(t *testing.T) {
 			tx.EXPECT().Do(t.Context(), gomock.Any()).DoAndReturn(
 				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 			gomock.InOrder(
-				trips.EXPECT().UpdateLastPositionAt(t.Context(), entity.Id(), pos.RecordedAt()).Return(create.ErrTripNotUpdated),
+				trips.EXPECT().UpdateLastPositionAt(t.Context(), entity.Id(), pos.RecordedAt()).
+					Return(time.Time{}, create.ErrTripNotUpdated),
 				trips.EXPECT().GetById(t.Context(), entity.Id()).Return(*entity, test.readErr),
 			)
 			result, err := create.New(tx, adder, trips, pending, events).Create(t.Context(), pos)
