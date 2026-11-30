@@ -28,3 +28,7 @@ type txManager interface {
 type events interface {
 	Completed(ctx context.Context, id uuid.UUID)
 }
+
+type pendingRequests interface {
+	Cancel(tripID uuid.UUID)
+}

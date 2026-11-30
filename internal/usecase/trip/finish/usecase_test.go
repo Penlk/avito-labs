@@ -35,6 +35,7 @@ func TestFinish(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			updater, getter := NewMockstateUpdater(ctrl), NewMocktripGetter(ctrl)
 			history, tx, events := NewMockstatusHistoryAdder(ctrl), NewMocktxManager(ctrl), NewMockevents(ctrl)
+			pending := NewMockpendingRequests(ctrl)
 			entity, err := domain.NewTrip(uuid.New(), uuid.New(), vo.Coordinates{}, vo.Price{}, vo.Coordinates{})
 			if err != nil {
 				t.Fatal(err)
@@ -47,10 +48,12 @@ func TestFinish(t *testing.T) {
 			ctx := t.Context()
 			txCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
+			committed := false
 			tx.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, fn func(context.Context) error) error {
 				if err := fn(txCtx); err != nil {
 					return err
 				}
+				committed = test.commitErr == nil
 				return test.commitErr
 			})
 			read := getter.EXPECT().GetById(txCtx, entity.Id()).Return(*entity, test.readErr)
@@ -74,9 +77,16 @@ func TestFinish(t *testing.T) {
 				}
 			}
 			if test.want == nil {
-				events.EXPECT().Completed(ctx, entity.Id())
+				gomock.InOrder(
+					pending.EXPECT().Cancel(entity.Id()).Do(func(uuid.UUID) {
+						if !committed {
+							t.Error("pending request canceled before transaction commit")
+						}
+					}),
+					events.EXPECT().Completed(ctx, entity.Id()),
+				)
 			}
-			got, err := finish.New(updater, getter, history, tx, events).Finish(ctx, entity.Id())
+			got, err := finish.New(updater, getter, history, tx, events, pending).Finish(ctx, entity.Id())
 			if !errors.Is(err, test.want) {
 				t.Fatalf("err=%v want=%v", err, test.want)
 			}

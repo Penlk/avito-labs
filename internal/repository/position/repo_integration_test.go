@@ -35,6 +35,8 @@ type noopEvents struct{}
 
 func (noopEvents) PositionSaved(context.Context) {}
 
+func (noopEvents) Completed(context.Context, uuid.UUID) {}
+
 func database(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv("DATABASE_URL")

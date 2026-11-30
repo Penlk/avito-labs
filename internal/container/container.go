@@ -114,7 +114,7 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 	handler := transport.NewRouter(
 		createhttp.New(createusecase.New(repository, repository, txManager, events)),
 		gethttp.New(getusecase.New(repository)),
-		finishhttp.New(finishusecase.New(repository, repository, repository, txManager, events)),
+		finishhttp.New(finishusecase.New(repository, repository, repository, txManager, events, queue)),
 		createpositionhttp.New(createpositionusecase.New(txManager, positionRepository, repository, queue, events)),
 		getpositionhttp.New(getpositionusecase.New(txManager, positionRepository)),
 		health.New(), ready.New(c.pool, cfg.DatabaseQueryTimeout),

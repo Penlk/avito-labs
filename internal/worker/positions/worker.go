@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -86,32 +87,60 @@ func (w *Worker) process(ctx context.Context, que *Queue, task *Task) {
 
 	taskCtx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
+	var span, pushSpan trace.Span
+	var requestErr error
+	var started time.Time
+	defer func() {
+		recovered := recover()
+		var elapsed float64
+		if !started.IsZero() {
+			elapsed = time.Since(started).Seconds()
+		}
+		errorType := "push_error"
+		if recovered != nil {
+			errorType = "panic"
+			requestErr = fmt.Errorf("position task panic: %v", recovered)
+			trip := task.Trip()
+			w.logger.ErrorContext(taskCtx, "position worker task panic",
+				"trip_id", trip.Id(), "panic", recovered, "stack", string(debug.Stack()))
+		}
+		result := "success"
+		if requestErr != nil {
+			result = "error"
+			for _, current := range []trace.Span{span, pushSpan} {
+				if current == nil {
+					continue
+				}
+				current.RecordError(requestErr)
+				current.SetStatus(codes.Error, "request position")
+				current.SetAttributes(attribute.String("error.type", errorType))
+			}
+			if recovered == nil && ctx.Err() == nil {
+				trip := task.Trip()
+				w.logger.WarnContext(taskCtx, "push service request failed", "trip_id", trip.Id(), "error", requestErr)
+			}
+		}
+		if !started.IsZero() {
+			labels := metric.WithAttributes(attribute.String("result", result))
+			w.requests.Add(taskCtx, 1, labels)
+			w.duration.Record(taskCtx, elapsed, labels)
+		}
+		if pushSpan != nil {
+			pushSpan.End()
+		}
+		if span != nil {
+			span.End()
+		}
+	}()
+
 	options := []trace.SpanStartOption{trace.WithNewRoot()}
 	if origin := task.SpanContext(); origin.IsValid() {
 		options = append(options, trace.WithLinks(trace.Link{SpanContext: origin}))
 	}
-	taskCtx, span := w.tracer.Start(taskCtx, "positions.process", options...)
-	defer span.End()
+	taskCtx, span = w.tracer.Start(taskCtx, "positions.process", options...)
 	trip := task.Trip()
 	req := push.NewRequest(uuid.NewString(), trip.DriverId().String(), push.Data{TripId: trip.Id()})
 	pushCtx, pushSpan := w.tracer.Start(taskCtx, "push.request", trace.WithSpanKind(trace.SpanKindClient))
-	defer pushSpan.End()
-	started := time.Now()
-	_, err := w.pusher.Push(pushCtx, req)
-	elapsed := time.Since(started).Seconds()
-	result := "success"
-	if err != nil {
-		result = "error"
-		for _, current := range []trace.Span{span, pushSpan} {
-			current.RecordError(err)
-			current.SetStatus(codes.Error, "request position")
-			current.SetAttributes(attribute.String("error.type", "push_error"))
-		}
-		if ctx.Err() == nil {
-			w.logger.WarnContext(taskCtx, "push service request failed", "trip_id", trip.Id(), "error", err)
-		}
-	}
-	labels := metric.WithAttributes(attribute.String("result", result))
-	w.requests.Add(taskCtx, 1, labels)
-	w.duration.Record(taskCtx, elapsed, labels)
+	started = time.Now()
+	_, requestErr = w.pusher.Push(pushCtx, req)
 }

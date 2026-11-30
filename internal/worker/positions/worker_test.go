@@ -192,6 +192,81 @@ func TestWorkContinuesAfterErrorAndCompletesTasks(t *testing.T) {
 	}
 }
 
+func TestWorkContinuesAfterPanicAndCompletesTask(t *testing.T) {
+	f := newWorkerFixture(t, time.Second)
+	first, second := candidate(t), candidate(t)
+	if f.queue.TryAdd(t.Context(), first) != positions.Queued ||
+		f.queue.TryAdd(t.Context(), second) != positions.Queued {
+		t.Fatal("tasks were not queued")
+	}
+	var panickedCtx context.Context
+	gomock.InOrder(
+		f.pusher.EXPECT().Push(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, req push.Request) (push.Response, error) {
+				if req.Data.TripId != first.Id() {
+					t.Error("unexpected first task")
+				}
+				panickedCtx = ctx
+				panic("push panic")
+			},
+		),
+		f.pusher.EXPECT().Push(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, req push.Request) (push.Response, error) {
+				if req.Data.TripId != second.Id() {
+					t.Error("worker did not continue with the next task")
+				}
+				if panickedCtx.Err() != context.Canceled {
+					t.Error("panicked task context was not canceled")
+				}
+				if measurement(t, f, "tripgo.position_requests.workers.active", "") != 1 {
+					t.Error("panicked task remained active")
+				}
+				if f.queue.TryAdd(t.Context(), first) != positions.Queued {
+					t.Error("panicked task remained in deduplication state")
+				}
+				f.queue.Close()
+				return push.Response{}, nil
+			},
+		),
+		f.pusher.EXPECT().Push(gomock.Any(), gomock.Any()).Return(push.Response{}, nil),
+	)
+	f.worker.Work(t.Context(), f.queue)
+	if measurement(t, f, "tripgo.position_requests", "error") != 1 ||
+		measurement(t, f, "tripgo.position_requests", "success") != 2 ||
+		measurement(t, f, "tripgo.position_requests.duration", "error") != 1 ||
+		measurement(t, f, "tripgo.position_requests.duration", "success") != 2 {
+		t.Fatal("panic and subsequent requests were not counted exactly once")
+	}
+	if measurement(t, f, "tripgo.position_requests.workers.active", "") != 0 {
+		t.Fatal("worker remained active after draining")
+	}
+	logs := f.logs.String()
+	if strings.Count(logs, `"level":"ERROR"`) != 1 || strings.Count(logs, `"panic":"push panic"`) != 1 ||
+		!strings.Contains(logs, `"stack":"goroutine `) || strings.Contains(logs, `"level":"WARN"`) {
+		t.Fatalf("panic must be logged once with a stack: %s", logs)
+	}
+	var failedJobs, failedCalls int
+	for _, span := range f.spans.GetSpans() {
+		attributes := attribute.NewSet(span.Attributes...)
+		value, ok := attributes.Value("error.type")
+		if !ok || value.AsString() != "panic" {
+			continue
+		}
+		if span.Status.Code != codes.Error || len(span.Events) == 0 {
+			t.Error("panic span has no recorded error")
+		}
+		switch span.Name {
+		case "positions.process":
+			failedJobs++
+		case "push.request":
+			failedCalls++
+		}
+	}
+	if failedJobs != 1 || failedCalls != 1 {
+		t.Fatalf("panic spans: jobs=%d calls=%d", failedJobs, failedCalls)
+	}
+}
+
 func TestWorkSkipsCanceledTask(t *testing.T) {
 	f := newWorkerFixture(t, time.Second)
 	canceled, active := candidate(t), candidate(t)

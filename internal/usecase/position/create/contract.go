@@ -20,7 +20,7 @@ type positionAdder interface {
 }
 
 type tripRepository interface {
-	UpdateLastPositionAt(ctx context.Context, tripID uuid.UUID, recordedAt time.Time) error
+	UpdateLastPositionAt(ctx context.Context, tripID uuid.UUID, recordedAt time.Time) (time.Time, error)
 	GetById(ctx context.Context, tripID uuid.UUID) (trip.Trip, error)
 }
 

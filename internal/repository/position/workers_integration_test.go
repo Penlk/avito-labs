@@ -20,6 +20,7 @@ import (
 	positionrepo "github.com/Penlk/avito-labs/internal/repository/position"
 	triprepo "github.com/Penlk/avito-labs/internal/repository/trip"
 	"github.com/Penlk/avito-labs/internal/usecase/position/create"
+	"github.com/Penlk/avito-labs/internal/usecase/trip/finish"
 	"github.com/Penlk/avito-labs/internal/worker/positions"
 )
 
@@ -87,6 +88,60 @@ func TestScanSavePositionAndDispatch(t *testing.T) {
 		t.Fatalf("push requests=%d; want only the trip without a new position", len(requests))
 	}
 	if request := <-requests; request.Data.TripId != stale.Id() || request.RecipientId != stale.DriverId().String() {
+		t.Fatalf("unexpected request: %+v", request)
+	}
+}
+
+func TestFinishCancelsQueuedPositionRequest(t *testing.T) {
+	pool := database(t)
+	trips := triprepo.NewRepository(pool, queryTimeout)
+	completed, active := newTrip(t, trips), newTrip(t, trips)
+	queue, err := positions.NewQueue(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(queue.Close)
+	if queue.TryAdd(t.Context(), completed) != positions.Queued ||
+		queue.TryAdd(t.Context(), active) != positions.Queued {
+		t.Fatal("tasks were not queued")
+	}
+	tx := transaction.NewTxManager(pool, queryTimeout)
+	if _, err := finish.New(trips, trips, trips, tx, noopEvents{}, queue).Finish(t.Context(), completed.Id()); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := trips.GetById(t.Context(), completed.Id())
+	if err != nil || stored.State().String() != "completed" {
+		t.Fatalf("trip was not completed: trip=%+v error=%v", stored, err)
+	}
+	requests := make(chan push.Request, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request push.Request
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requests <- request
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"message_id":"accepted","accepted_at":"2026-11-22T16:42:22Z"}`)
+	}))
+	t.Cleanup(server.Close)
+	gateway := push.NewGateway(server.URL, time.Second)
+	t.Cleanup(gateway.Close)
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	worker, err := positions.NewWorker(gateway, time.Second, logger,
+		noop.NewMeterProvider().Meter("test"), tracenoop.NewTracerProvider().Tracer("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	worker.Work(ctx, queue)
+	if len(requests) != 1 {
+		t.Fatalf("push requests=%d; want only the active trip", len(requests))
+	}
+	if request := <-requests; request.Data.TripId != active.Id() || request.RecipientId != active.DriverId().String() {
 		t.Fatalf("unexpected request: %+v", request)
 	}
 }

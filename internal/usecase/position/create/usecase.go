@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Penlk/avito-labs/internal/domain/position"
 	"github.com/Penlk/avito-labs/internal/domain/trip"
@@ -19,9 +20,11 @@ type usecase struct {
 
 func (u *usecase) Create(ctx context.Context, pos position.Position) (position.Position, error) {
 	var result position.Position
+	var recordedTime time.Time
 
 	err := u.txManager.Do(ctx, func(txCtx context.Context) error {
-		err := u.tripRepository.UpdateLastPositionAt(txCtx, pos.TripId(), pos.RecordedAt())
+		time, err := u.tripRepository.UpdateLastPositionAt(txCtx, pos.TripId(), pos.RecordedAt())
+		recordedTime = time
 		if errors.Is(err, ErrTripNotUpdated) {
 			current, readErr := u.tripRepository.GetById(txCtx, pos.TripId())
 			if readErr != nil {
@@ -41,7 +44,9 @@ func (u *usecase) Create(ctx context.Context, pos position.Position) (position.P
 		return position.Position{}, fmt.Errorf("create position for trip %s: %w", pos.TripId(), err)
 	}
 
-	u.pendingRequests.Cancel(pos.TripId())
+	if pos.RecordedAt().Compare(recordedTime) >= 0 {
+		u.pendingRequests.Cancel(pos.TripId())
+	}
 	u.events.PositionSaved(ctx)
 	return result, nil
 }

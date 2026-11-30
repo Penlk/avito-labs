@@ -207,3 +207,39 @@ func (mr *MockeventsMockRecorder) Completed(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Completed", reflect.TypeOf((*Mockevents)(nil).Completed), ctx, id)
 }
+
+// MockpendingRequests is a mock of pendingRequests interface.
+type MockpendingRequests struct {
+	ctrl     *gomock.Controller
+	recorder *MockpendingRequestsMockRecorder
+	isgomock struct{}
+}
+
+// MockpendingRequestsMockRecorder is the mock recorder for MockpendingRequests.
+type MockpendingRequestsMockRecorder struct {
+	mock *MockpendingRequests
+}
+
+// NewMockpendingRequests creates a new mock instance.
+func NewMockpendingRequests(ctrl *gomock.Controller) *MockpendingRequests {
+	mock := &MockpendingRequests{ctrl: ctrl}
+	mock.recorder = &MockpendingRequestsMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpendingRequests) EXPECT() *MockpendingRequestsMockRecorder {
+	return m.recorder
+}
+
+// Cancel mocks base method.
+func (m *MockpendingRequests) Cancel(tripID uuid.UUID) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Cancel", tripID)
+}
+
+// Cancel indicates an expected call of Cancel.
+func (mr *MockpendingRequestsMockRecorder) Cancel(tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Cancel", reflect.TypeOf((*MockpendingRequests)(nil).Cancel), tripID)
+}

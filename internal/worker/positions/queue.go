@@ -103,7 +103,9 @@ func (q *Queue) Complete(task *Task) {
 func (q *Queue) Cancel(tripID uuid.UUID) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	delete(q.statusTrip, tripID)
+	if task, ok := q.statusTrip[tripID]; ok && task.state == Waiting {
+		delete(q.statusTrip, tripID)
+	}
 }
 
 func (q *Queue) Close() {

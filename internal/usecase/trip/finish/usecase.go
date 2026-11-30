@@ -12,23 +12,25 @@ import (
 )
 
 type usecase struct {
-	events       events
-	stateUpdater stateUpdater
-	tripGetter   tripGetter
-	txManager    txManager
-	historyAdder statusHistoryAdder
+	events          events
+	stateUpdater    stateUpdater
+	tripGetter      tripGetter
+	txManager       txManager
+	historyAdder    statusHistoryAdder
+	pendingRequests pendingRequests
 }
 
 func New(
 	stateUpdater stateUpdater, tripGetter tripGetter,
-	historyAdder statusHistoryAdder, txManager txManager, events events,
+	historyAdder statusHistoryAdder, txManager txManager, events events, pendingRequests pendingRequests,
 ) *usecase {
 	return &usecase{
-		events:       events,
-		stateUpdater: stateUpdater,
-		tripGetter:   tripGetter,
-		historyAdder: historyAdder,
-		txManager:    txManager,
+		events:          events,
+		stateUpdater:    stateUpdater,
+		tripGetter:      tripGetter,
+		historyAdder:    historyAdder,
+		txManager:       txManager,
+		pendingRequests: pendingRequests,
 	}
 }
 
@@ -73,6 +75,7 @@ func (u *usecase) Finish(
 	if err != nil {
 		return domain.Trip{}, fmt.Errorf("finish trip %s: %w", id, err)
 	}
+	u.pendingRequests.Cancel(id)
 	u.events.Completed(ctx, result.Id())
 	return result, nil
 }
