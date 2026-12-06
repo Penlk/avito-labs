@@ -13,6 +13,7 @@ type Config struct {
 	OTLPEndpoint string `env:"OTEL_EXPORTER_OTLP_ENDPOINT,notEmpty"`
 
 	HttpAddr        string        `env:"HTTP_ADDR,notEmpty"`
+	GRPCAddr        string        `env:"GRPC_ADDR,notEmpty"`
 	LogLevel        string        `env:"LOG_LEVEL,notEmpty"`
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT,notEmpty" validate:"gt=0"`
 

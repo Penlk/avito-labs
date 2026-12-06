@@ -33,6 +33,7 @@ func TestWorkerConfig(t *testing.T) {
 		{"PUSH_REQUEST_TIMEOUT", "0s"},
 		{"PUSH_HTTP_URL", "/api/v1/push"},
 		{"PUSH_HTTP_URL", ""},
+		{"GRPC_ADDR", ""},
 	} {
 		t.Run(test.key+"="+test.value, func(t *testing.T) {
 			t.Setenv(test.key, test.value)

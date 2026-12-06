@@ -23,3 +23,21 @@ func NewHTTPMetrics(meter metric.Meter) (*HTTPMetrics, error) {
 	}
 	return &HTTPMetrics{Duration: duration, ActiveRequests: active}, nil
 }
+
+type GRPCMetrics struct {
+	Duration       metric.Float64Histogram
+	ActiveRequests metric.Int64UpDownCounter
+}
+
+func NewGRPCMetrics(meter metric.Meter) (*GRPCMetrics, error) {
+	duration, err := meter.Float64Histogram("rpc.server.duration",
+		metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(DurationBuckets...))
+	if err != nil {
+		return nil, fmt.Errorf("gRPC duration histogram: %w", err)
+	}
+	active, err := meter.Int64UpDownCounter("rpc.server.active_requests")
+	if err != nil {
+		return nil, fmt.Errorf("gRPC active requests counter: %w", err)
+	}
+	return &GRPCMetrics{Duration: duration, ActiveRequests: active}, nil
+}

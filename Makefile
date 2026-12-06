@@ -1,4 +1,4 @@
-.PHONY: build run generate generate-api migrate migrate-down migrate-status test test-integration lint
+.PHONY: build run generate generate-api generate-grpc migrate migrate-down migrate-status test test-integration lint
 .PHONY: docker-build docker-run docker-stop
 
 build:
@@ -10,12 +10,24 @@ run: build
 	. ./.env && \
 	exec ./bin/trip-service
 
-generate: generate-api
+generate: generate-api generate-grpc
 	go generate ./internal/...
 
 generate-api:
 	mkdir -p internal/generated
 	go tool oapi-codegen -config oapi-codegen.yaml contracts/openapi/trip-service.openapi.yaml
+
+generate-grpc:
+	mkdir -p internal/generated bin
+	go build -o bin/protoc-gen-go google.golang.org/protobuf/cmd/protoc-gen-go
+	go build -o bin/protoc-gen-go-grpc google.golang.org/grpc/cmd/protoc-gen-go-grpc
+	protoc \
+		--plugin=protoc-gen-go="$(CURDIR)/bin/protoc-gen-go" \
+		--plugin=protoc-gen-go-grpc="$(CURDIR)/bin/protoc-gen-go-grpc" \
+		--go_out=internal/generated --go_opt=paths=source_relative \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+		-I contracts/proto \
+		contracts/proto/trip/v1/trip_service.proto
 
 migrate:
 	. ./.env && \

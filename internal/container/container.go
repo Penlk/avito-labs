@@ -5,15 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
+	"google.golang.org/grpc"
 
 	"github.com/Penlk/avito-labs/internal/config"
 	"github.com/Penlk/avito-labs/internal/gateway/push"
+	grpctransport "github.com/Penlk/avito-labs/internal/grpc"
+	grpcmiddleware "github.com/Penlk/avito-labs/internal/grpc/middleware"
 	transport "github.com/Penlk/avito-labs/internal/http"
 	"github.com/Penlk/avito-labs/internal/http/health"
 	"github.com/Penlk/avito-labs/internal/http/middleware"
@@ -38,7 +42,9 @@ import (
 
 type Container struct {
 	Server        *http.Server
+	GRPCServer    *grpctransport.Server
 	Logger        *slog.Logger
+	grpcListener  net.Listener
 	pool          *pgxpool.Pool
 	telemetry     *telemetry.Providers
 	scannerCancel context.CancelFunc
@@ -99,6 +105,10 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	grpcMetrics, err := telemetry.NewGRPCMetrics(c.telemetry.Metrics.Meter("tripgo/grpc"))
+	if err != nil {
+		return err
+	}
 	repository := triprepo.NewRepository(c.pool, cfg.DatabaseQueryTimeout)
 	positionRepository := positionrepo.NewRepository(c.pool, cfg.DatabaseQueryTimeout)
 	if err := telemetry.RegisterActiveTrips(
@@ -111,12 +121,14 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	createTrip := createusecase.New(repository, repository, txManager, events)
+	getTrip := getusecase.New(repository)
+	finishTrip := finishusecase.New(repository, repository, repository, txManager, events, queue)
+	createPosition := createpositionusecase.New(txManager, positionRepository, repository, queue, events)
+	listPositions := getpositionusecase.New(txManager, positionRepository)
 	handler := transport.NewRouter(
-		createhttp.New(createusecase.New(repository, repository, txManager, events)),
-		gethttp.New(getusecase.New(repository)),
-		finishhttp.New(finishusecase.New(repository, repository, repository, txManager, events, queue)),
-		createpositionhttp.New(createpositionusecase.New(txManager, positionRepository, repository, queue, events)),
-		getpositionhttp.New(getpositionusecase.New(txManager, positionRepository)),
+		createhttp.New(createTrip), gethttp.New(getTrip), finishhttp.New(finishTrip),
+		createpositionhttp.New(createPosition), getpositionhttp.New(listPositions),
 		health.New(), ready.New(c.pool, cfg.DatabaseQueryTimeout),
 		[]func(http.Handler) http.Handler{
 			middleware.Recover(c.Logger),
@@ -129,6 +141,17 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 		ReadTimeout:       cfg.HTTPReadTimeout,
 		ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout,
 		WriteTimeout:      cfg.HTTPWriteTimeout, IdleTimeout: cfg.HTTPIdleTimeout,
+	}
+	c.GRPCServer = grpctransport.NewServer(
+		grpctransport.New(createTrip, getTrip, finishTrip, createPosition, listPositions),
+		grpcmiddleware.Tracing(c.telemetry.Traces.Tracer("tripgo/grpc")),
+		grpcmiddleware.Logging(c.Logger),
+		grpcmiddleware.Metrics(grpcMetrics.Duration, grpcMetrics.ActiveRequests),
+		grpcmiddleware.Recover(),
+	)
+	c.grpcListener, err = new(net.ListenConfig).Listen(ctx, "tcp", cfg.GRPCAddr)
+	if err != nil {
+		return fmt.Errorf("listen gRPC: %w", err)
 	}
 	positionsScanner, err := positions.NewScanner(repository, queue, positions.Options{
 		CheckInterval: cfg.PositionCheckInterval,
@@ -165,15 +188,63 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-func (c *Container) Close(ctx context.Context) error {
-	var err error
-	if c.Server != nil {
-		err = c.Server.Shutdown(ctx)
+func (c *Container) Serve(ctx context.Context) error {
+	results := make(chan error, 2)
+	go func() {
+		err := c.Server.ListenAndServe()
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
 		if err != nil {
-			err = errors.Join(err, c.Server.Close())
+			err = fmt.Errorf("serve HTTP: %w", err)
+		}
+		results <- err
+	}()
+	go func() {
+		err := c.GRPCServer.Serve(c.grpcListener)
+		if errors.Is(err, grpc.ErrServerStopped) {
+			err = nil
+		}
+		if err != nil {
+			err = fmt.Errorf("serve gRPC: %w", err)
+		}
+		results <- err
+	}()
+	select {
+	case err := <-results:
+		return err
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+func (c *Container) shutdownServers(ctx context.Context) error {
+	var httpErr, grpcErr error
+	var running sync.WaitGroup
+	if c.Server != nil {
+		running.Go(func() {
+			httpErr = c.Server.Shutdown(ctx)
+			if httpErr != nil {
+				httpErr = errors.Join(httpErr, c.Server.Close())
+			}
+		})
+	}
+	if c.GRPCServer != nil {
+		running.Go(func() { grpcErr = c.GRPCServer.Shutdown(ctx) })
+	}
+	running.Wait()
+	err := errors.Join(httpErr, grpcErr)
+	// Close also releases a listener when initialization failed before Serve.
+	if c.grpcListener != nil {
+		if closeErr := c.grpcListener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			err = errors.Join(err, closeErr)
 		}
 	}
+	return err
+}
 
+func (c *Container) Close(ctx context.Context) error {
+	err := c.shutdownServers(ctx)
 	if c.scannerCancel != nil {
 		c.scannerCancel()
 		select {
@@ -195,8 +266,10 @@ func (c *Container) Close(ctx context.Context) error {
 	}
 
 	// Metric callbacks need the database during the final collection.
-	if exportErr := c.telemetry.Shutdown(ctx); exportErr != nil {
-		c.Logger.WarnContext(ctx, "telemetry shutdown failed", "error", exportErr)
+	if c.telemetry != nil {
+		if exportErr := c.telemetry.Shutdown(ctx); exportErr != nil {
+			c.Logger.WarnContext(ctx, "telemetry shutdown failed", "error", exportErr)
+		}
 	}
 	if c.pool != nil {
 		closed := make(chan struct{})
