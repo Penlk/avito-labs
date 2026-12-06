@@ -31,8 +31,8 @@ func TestWorkerConfig(t *testing.T) {
 	for _, test := range []struct{ key, value string }{
 		{"POSITION_WORKERS", "0"},
 		{"PUSH_REQUEST_TIMEOUT", "0s"},
-		{"PUSH_HTTP_URL", "/api/v1/push"},
-		{"PUSH_HTTP_URL", ""},
+		{"PUSH_GRPC_ADDR", "http://localhost:9095"},
+		{"PUSH_GRPC_ADDR", ""},
 		{"GRPC_ADDR", ""},
 	} {
 		t.Run(test.key+"="+test.value, func(t *testing.T) {

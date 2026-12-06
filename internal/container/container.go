@@ -13,9 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/Penlk/avito-labs/internal/config"
 	"github.com/Penlk/avito-labs/internal/gateway/push"
+	pushv1 "github.com/Penlk/avito-labs/internal/generated/push/v1"
 	grpctransport "github.com/Penlk/avito-labs/internal/grpc"
 	grpcmiddleware "github.com/Penlk/avito-labs/internal/grpc/middleware"
 	transport "github.com/Penlk/avito-labs/internal/http"
@@ -160,8 +162,21 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	pushGateway := push.NewGateway(cfg.PushHTTPURL, cfg.PushRequestTimeout)
-	c.closePush = pushGateway.Close
+	pushConn, err := grpc.NewClient(cfg.PushGRPCAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(
+			grpcmiddleware.ClientTracing(c.telemetry.Traces.Tracer("tripgo/grpc")),
+			grpcmiddleware.ClientMetrics(grpcMetrics.ClientDuration),
+		))
+	if err != nil {
+		return fmt.Errorf("create push client: %w", err)
+	}
+	c.closePush = func() {
+		if err := pushConn.Close(); err != nil {
+			c.Logger.WarnContext(ctx, "close push connection", "error", err)
+		}
+	}
+	pushGateway := push.NewGateway(pushv1.NewPushServiceClient(pushConn), cfg.PushRequestTimeout)
 	worker, err := positions.NewWorker(pushGateway, cfg.PushRequestTimeout, c.Logger,
 		c.telemetry.Metrics.Meter("tripgo/positions"), c.telemetry.Traces.Tracer("tripgo/positions"))
 	if err != nil {
