@@ -25,9 +25,11 @@ generate-grpc:
 		--plugin=protoc-gen-go="$(CURDIR)/bin/protoc-gen-go" \
 		--plugin=protoc-gen-go-grpc="$(CURDIR)/bin/protoc-gen-go-grpc" \
 		--go_out=internal/generated --go_opt=paths=source_relative \
+		--go_opt=Mpush/v1/push.proto=github.com/Penlk/avito-labs/internal/generated/push/v1 \
 		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+		--go-grpc_opt=Mpush/v1/push.proto=github.com/Penlk/avito-labs/internal/generated/push/v1 \
 		-I contracts/proto \
-		contracts/proto/trip/v1/trip_service.proto
+		contracts/proto/trip/v1/trip_service.proto contracts/proto/push/v1/push.proto
 
 migrate:
 	. ./.env && \
@@ -50,7 +52,7 @@ test:
 
 test-integration:
 	set -a; . ./.env.example && . ./.env && \
-	go test -race -count=2 -tags=integration ./internal/repository/...
+	go test -race -count=2 -tags=integration ./internal/repository/... ./internal/gateway/push/... ./internal/infra/kafka/...
 
 lint:
 	golangci-lint run ./...

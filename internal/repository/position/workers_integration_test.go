@@ -98,7 +98,8 @@ func TestFinishCancelsQueuedPositionRequest(t *testing.T) {
 		t.Fatal("tasks were not queued")
 	}
 	tx := transaction.NewTxManager(pool, queryTimeout)
-	if _, err := finish.New(trips, trips, trips, tx, noopEvents{}, queue).Finish(t.Context(), completed.Id()); err != nil {
+	if _, err := finish.New(trips, trips, trips, tx, noopEvents{}, queue, noopPublisher{}).
+		Finish(t.Context(), completed.Id()); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := trips.GetById(t.Context(), completed.Id())

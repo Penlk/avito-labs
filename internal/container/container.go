@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -29,6 +30,7 @@ import (
 	createhttp "github.com/Penlk/avito-labs/internal/http/trip/create"
 	finishhttp "github.com/Penlk/avito-labs/internal/http/trip/finish"
 	gethttp "github.com/Penlk/avito-labs/internal/http/trip/get"
+	"github.com/Penlk/avito-labs/internal/infra/kafka"
 	"github.com/Penlk/avito-labs/internal/infra/postgres"
 	transaction "github.com/Penlk/avito-labs/internal/infra/postgres/transaction"
 	"github.com/Penlk/avito-labs/internal/infra/telemetry"
@@ -45,6 +47,7 @@ import (
 type Container struct {
 	Server        *http.Server
 	GRPCServer    *grpctransport.Server
+	TripEvents    *kafka.Producer
 	Logger        *slog.Logger
 	grpcListener  net.Listener
 	pool          *pgxpool.Pool
@@ -54,6 +57,7 @@ type Container struct {
 	workersCancel context.CancelFunc
 	workersDone   chan struct{}
 	closePush     func()
+	closeKafka    func()
 }
 
 func New(ctx context.Context, cfg *config.Config) (*Container, error) {
@@ -123,9 +127,19 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	broker, err := kgo.NewClient(
+		kgo.SeedBrokers(cfg.BrokerBrokers...),
+		// Honor publication deadlines even when a produce request is already in flight.
+		kgo.AllowIdempotentProduceCancellation(),
+	)
+	if err != nil {
+		return fmt.Errorf("create Kafka client: %w", err)
+	}
+	c.closeKafka = broker.Close
+	c.TripEvents = kafka.NewProducer(broker, cfg.TripEventsTopic, cfg.BrokerPublishTimeout)
 	createTrip := createusecase.New(repository, repository, txManager, events)
 	getTrip := getusecase.New(repository)
-	finishTrip := finishusecase.New(repository, repository, repository, txManager, events, queue)
+	finishTrip := finishusecase.New(repository, repository, repository, txManager, events, queue, c.TripEvents)
 	createPosition := createpositionusecase.New(txManager, positionRepository, repository, queue, events)
 	listPositions := getpositionusecase.New(txManager, positionRepository)
 	handler := transport.NewRouter(
@@ -278,6 +292,9 @@ func (c *Container) Close(ctx context.Context) error {
 	}
 	if c.closePush != nil {
 		c.closePush()
+	}
+	if c.closeKafka != nil {
+		c.closeKafka()
 	}
 
 	// Metric callbacks need the database during the final collection.

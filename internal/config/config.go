@@ -35,6 +35,10 @@ type Config struct {
 	PositionWorkers       int           `env:"POSITION_WORKERS" envDefault:"4" validate:"gt=0"`
 	PushGRPCAddr          string        `env:"PUSH_GRPC_ADDR,notEmpty" validate:"hostname_port"`
 	PushRequestTimeout    time.Duration `env:"PUSH_REQUEST_TIMEOUT" envDefault:"1s" validate:"gt=0"`
+
+	BrokerBrokers        []string      `env:"BROKER_BROKERS,notEmpty" envSeparator:"," validate:"min=1,dive,hostname_port"`
+	TripEventsTopic      string        `env:"TRIP_EVENTS_TOPIC,notEmpty"`
+	BrokerPublishTimeout time.Duration `env:"BROKER_PUBLISH_TIMEOUT" envDefault:"1s" validate:"gt=0"`
 }
 
 func NewConfig() (*Config, error) {

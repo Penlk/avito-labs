@@ -5,6 +5,9 @@ CREATE TABLE processed_commands (
     processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- +goose Down
 CREATE INDEX processed_commands_processed_at_idx
 ON processed_commands (processed_at);
+
+-- +goose Down
+DROP TABLE IF EXISTS processed_commands;
+DROP INDEX IF EXISTS processed_commands_processed_at_idx;
