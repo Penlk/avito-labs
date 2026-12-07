@@ -47,6 +47,10 @@ func TestWorkerConfig(t *testing.T) {
 func TestBrokerConfig(t *testing.T) {
 	const brokersEnv = "BROKER_BROKERS"
 	const publishTimeoutEnv = "BROKER_PUBLISH_TIMEOUT"
+	const commitTimeoutEnv = "BROKER_COMMIT_TIMEOUT"
+	const pollLimitEnv = "CONSUMER_MAX_POLL_RECORDS"
+	const batchTimeoutEnv = "CONSUMER_BATCH_TIMEOUT"
+	const rebalanceTimeoutEnv = "CONSUMER_REBALANCE_TIMEOUT"
 
 	example, err := os.ReadFile("../../.env.example")
 	if err != nil {
@@ -59,6 +63,13 @@ func TestBrokerConfig(t *testing.T) {
 	}
 	t.Setenv(brokersEnv, "localhost:19092,127.0.0.1:19093")
 	t.Setenv(publishTimeoutEnv, "")
+	t.Setenv(commitTimeoutEnv, "")
+	t.Setenv(pollLimitEnv, "")
+	t.Setenv("CONSUMER_WORKERS", "")
+	t.Setenv(batchTimeoutEnv, "")
+	t.Setenv(rebalanceTimeoutEnv, "")
+	t.Setenv("CONSUMER_FETCH_RETRY_DELAY", "")
+	t.Setenv("BROKER_LAG_TIMEOUT", "")
 	cfg, err := config.NewConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -68,12 +79,37 @@ func TestBrokerConfig(t *testing.T) {
 		t.Fatalf("unexpected broker config: brokers=%v timeout=%v topic=%s",
 			cfg.BrokerBrokers, cfg.BrokerPublishTimeout, cfg.TripEventsTopic)
 	}
+	if cfg.TripCommandsTopic != "trip.commands.v1" || cfg.ConsumerGroup != "trip-service" ||
+		cfg.ConsumerMaxPollRecords != 100 || cfg.BrokerCommitTimeout != 5*time.Second || cfg.ConsumerWorkers != 4 ||
+		cfg.ConsumerBatchTimeout != 30*time.Second || cfg.ConsumerRebalanceTimeout != time.Minute {
+		t.Fatal("unexpected consumer configuration or defaults")
+	}
+	if cfg.TripCommandsDLQTopic != "trip.commands.v1.dlq" || cfg.ConsumerFetchRetryDelay != 250*time.Millisecond ||
+		cfg.BrokerLagTimeout != time.Second {
+		t.Fatal("unexpected DLQ or broker observation defaults")
+	}
 	for _, tt := range []struct{ key, value string }{
 		{brokersEnv, ""},
 		{brokersEnv, "localhost:19092,"},
 		{brokersEnv, "http://localhost:19092"},
 		{brokersEnv, "localhost:70000"},
 		{"TRIP_EVENTS_TOPIC", ""},
+		{"TRIP_COMMANDS_TOPIC", ""},
+		{"CONSUMER_GROUP", ""},
+		{pollLimitEnv, "0"},
+		{pollLimitEnv, "-1"},
+		{commitTimeoutEnv, "0s"},
+		{commitTimeoutEnv, "-1s"},
+		{"CONSUMER_WORKERS", "0"},
+		{"CONSUMER_WORKERS", "-1"},
+		{"TRIP_COMMANDS_DLQ_TOPIC", ""},
+		{"CONSUMER_FETCH_RETRY_DELAY", "0s"},
+		{"BROKER_LAG_TIMEOUT", "0s"},
+		{batchTimeoutEnv, "0s"},
+		{batchTimeoutEnv, "60s"},
+		{batchTimeoutEnv, "61s"},
+		{rebalanceTimeoutEnv, "0s"},
+		{rebalanceTimeoutEnv, "30s"},
 		{publishTimeoutEnv, "0s"},
 		{publishTimeoutEnv, "-1s"},
 	} {

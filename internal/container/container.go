@@ -11,12 +11,14 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/Penlk/avito-labs/internal/config"
+	"github.com/Penlk/avito-labs/internal/consumer/tripcommands"
 	"github.com/Penlk/avito-labs/internal/gateway/push"
 	pushv1 "github.com/Penlk/avito-labs/internal/generated/push/v1"
 	grpctransport "github.com/Penlk/avito-labs/internal/grpc"
@@ -35,6 +37,7 @@ import (
 	transaction "github.com/Penlk/avito-labs/internal/infra/postgres/transaction"
 	"github.com/Penlk/avito-labs/internal/infra/telemetry"
 	positionrepo "github.com/Penlk/avito-labs/internal/repository/position"
+	commandrepo "github.com/Penlk/avito-labs/internal/repository/processedcommand"
 	triprepo "github.com/Penlk/avito-labs/internal/repository/trip"
 	createpositionusecase "github.com/Penlk/avito-labs/internal/usecase/position/create"
 	getpositionusecase "github.com/Penlk/avito-labs/internal/usecase/position/get"
@@ -45,19 +48,24 @@ import (
 )
 
 type Container struct {
-	Server        *http.Server
-	GRPCServer    *grpctransport.Server
-	TripEvents    *kafka.Producer
-	Logger        *slog.Logger
-	grpcListener  net.Listener
-	pool          *pgxpool.Pool
-	telemetry     *telemetry.Providers
-	scannerCancel context.CancelFunc
-	scannerDone   chan struct{}
-	workersCancel context.CancelFunc
-	workersDone   chan struct{}
-	closePush     func()
-	closeKafka    func()
+	Server             *http.Server
+	GRPCServer         *grpctransport.Server
+	TripEvents         *kafka.Producer
+	TripCommands       *kafka.Consumer
+	TripCommandHandler *tripcommands.Handler
+	Logger             *slog.Logger
+	grpcListener       net.Listener
+	pool               *pgxpool.Pool
+	telemetry          *telemetry.Providers
+	scannerCancel      context.CancelFunc
+	scannerDone        chan struct{}
+	workersCancel      context.CancelFunc
+	workersDone        chan struct{}
+	closePush          func()
+	closeKafka         func()
+	commandRunner      *tripcommands.Runner
+	commandsCancel     context.CancelFunc
+	commandsDone       chan struct{}
 }
 
 func New(ctx context.Context, cfg *config.Config) (*Container, error) {
@@ -136,8 +144,38 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("create Kafka client: %w", err)
 	}
 	c.closeKafka = broker.Close
-	c.TripEvents = kafka.NewProducer(broker, cfg.TripEventsTopic, cfg.BrokerPublishTimeout)
+	kafkaMeter := c.telemetry.Metrics.Meter("tripgo/kafka")
+	kafkaMetrics, err := telemetry.NewKafkaMetrics(kafkaMeter)
+	if err != nil {
+		return err
+	}
+	lag := kafka.NewLagReader(kadm.NewClient(broker), cfg.TripCommandsTopic, cfg.ConsumerGroup, cfg.BrokerLagTimeout)
+	if err := telemetry.RegisterConsumerLag(kafkaMeter, lag); err != nil {
+		return err
+	}
+	kafkaTracer := c.telemetry.Traces.Tracer("tripgo/kafka")
+	observedProducer := kafka.NewObservedProducer(broker, kafkaMetrics, kafkaTracer)
+	c.TripEvents = kafka.NewProducer(observedProducer, cfg.TripEventsTopic, cfg.BrokerPublishTimeout)
+	dlq := kafka.NewDeadLetterPublisher(observedProducer, cfg.TripCommandsDLQTopic, cfg.BrokerPublishTimeout)
+	c.TripCommands, err = kafka.NewConsumer(kafka.ConsumerOptions{
+		Brokers: cfg.BrokerBrokers, Topic: cfg.TripCommandsTopic, Group: cfg.ConsumerGroup,
+		MaxPollRecords: cfg.ConsumerMaxPollRecords, CommitTimeout: cfg.BrokerCommitTimeout,
+		RebalanceTimeout: cfg.ConsumerRebalanceTimeout,
+	})
+	if err != nil {
+		return err
+	}
 	createTrip := createusecase.New(repository, repository, txManager, events)
+	commands := commandrepo.NewRepository(c.pool, cfg.DatabaseQueryTimeout)
+	c.TripCommandHandler = tripcommands.New(createusecase.NewCommand(createTrip, commands), kafkaMetrics)
+	c.commandRunner, err = tripcommands.NewRunner(ctx, c.TripCommands, c.TripCommandHandler,
+		dlq, kafkaMetrics, tripcommands.RunnerOptions{
+			Workers: cfg.ConsumerWorkers, BatchTimeout: cfg.ConsumerBatchTimeout,
+			FetchRetryDelay: cfg.ConsumerFetchRetryDelay,
+		}, c.Logger, kafkaTracer)
+	if err != nil {
+		return err
+	}
 	getTrip := getusecase.New(repository)
 	finishTrip := finishusecase.New(repository, repository, repository, txManager, events, queue, c.TripEvents)
 	createPosition := createpositionusecase.New(txManager, positionRepository, repository, queue, events)
@@ -218,6 +256,7 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 }
 
 func (c *Container) Serve(ctx context.Context) error {
+	c.startCommandConsumer(ctx)
 	results := make(chan error, 2)
 	go func() {
 		err := c.Server.ListenAndServe()
@@ -247,6 +286,32 @@ func (c *Container) Serve(ctx context.Context) error {
 	}
 }
 
+func (c *Container) startCommandConsumer(ctx context.Context) {
+	if c.commandRunner == nil {
+		return
+	}
+	workCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	c.commandsCancel = cancel
+	c.commandsDone = make(chan struct{})
+	stopCallback := context.AfterFunc(ctx, c.commandRunner.Stop)
+	go func() {
+		defer close(c.commandsDone)
+		defer stopCallback()
+		c.Logger.InfoContext(workCtx, "trip command consumer started")
+		defer c.Logger.InfoContext(workCtx, "trip command consumer stopped")
+		if c.TripCommands != nil {
+			defer func() {
+				if err := c.TripCommands.CloseContext(workCtx); err != nil && !errors.Is(err, context.Canceled) {
+					c.Logger.WarnContext(workCtx, "close trip command consumer", "error", err)
+				}
+			}()
+		}
+		if err := c.commandRunner.Run(workCtx); err != nil && !errors.Is(err, context.Canceled) {
+			c.Logger.ErrorContext(workCtx, "trip command consumer stopped", "error", err)
+		}
+	}()
+}
+
 func (c *Container) shutdownServers(ctx context.Context) error {
 	var httpErr, grpcErr error
 	var running sync.WaitGroup
@@ -273,7 +338,18 @@ func (c *Container) shutdownServers(ctx context.Context) error {
 }
 
 func (c *Container) Close(ctx context.Context) error {
+	if c.commandRunner != nil {
+		c.commandRunner.Stop()
+	}
 	err := c.shutdownServers(ctx)
+	if c.commandsDone != nil {
+		select {
+		case <-c.commandsDone:
+		case <-ctx.Done():
+			err = errors.Join(err, fmt.Errorf("drain trip command consumer: %w", ctx.Err()))
+		}
+		c.commandsCancel()
+	}
 	if c.scannerCancel != nil {
 		c.scannerCancel()
 		select {
@@ -293,15 +369,19 @@ func (c *Container) Close(ctx context.Context) error {
 	if c.closePush != nil {
 		c.closePush()
 	}
-	if c.closeKafka != nil {
-		c.closeKafka()
+	if c.TripCommands != nil {
+		if closeErr := c.TripCommands.CloseContext(ctx); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close trip command consumer: %w", closeErr))
+		}
 	}
-
 	// Metric callbacks need the database during the final collection.
 	if c.telemetry != nil {
 		if exportErr := c.telemetry.Shutdown(ctx); exportErr != nil {
 			c.Logger.WarnContext(ctx, "telemetry shutdown failed", "error", exportErr)
 		}
+	}
+	if c.closeKafka != nil {
+		c.closeKafka()
 	}
 	if c.pool != nil {
 		closed := make(chan struct{})

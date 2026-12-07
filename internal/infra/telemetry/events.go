@@ -55,4 +55,10 @@ func (e *Events) PublishFailed(ctx context.Context, id uuid.UUID, err error) {
 	e.logger.ErrorContext(ctx, "trip completed event publication failed", "trip_id", id.String(), "error", err)
 }
 
+func (e *Events) PublishSucceeded(ctx context.Context) {
+	e.published.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("event_type", "trip.completed"), attribute.String("result", "ok"),
+	))
+}
+
 func (e *Events) PositionSaved(ctx context.Context) { e.saved.Add(ctx, 1) }

@@ -220,6 +220,18 @@ func (mr *MockeventsMockRecorder) PublishFailed(ctx, id, err any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishFailed", reflect.TypeOf((*Mockevents)(nil).PublishFailed), ctx, id, err)
 }
 
+// PublishSucceeded mocks base method.
+func (m *Mockevents) PublishSucceeded(ctx context.Context) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "PublishSucceeded", ctx)
+}
+
+// PublishSucceeded indicates an expected call of PublishSucceeded.
+func (mr *MockeventsMockRecorder) PublishSucceeded(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishSucceeded", reflect.TypeOf((*Mockevents)(nil).PublishSucceeded), ctx)
+}
+
 // MockpendingRequests is a mock of pendingRequests interface.
 type MockpendingRequests struct {
 	ctrl     *gomock.Controller

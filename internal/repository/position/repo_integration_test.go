@@ -39,6 +39,8 @@ func (noopEvents) Completed(context.Context, uuid.UUID) {}
 
 func (noopEvents) PublishFailed(context.Context, uuid.UUID, error) {}
 
+func (noopEvents) PublishSucceeded(context.Context) {}
+
 type noopPublisher struct{}
 
 func (noopPublisher) PublishTripCompleted(context.Context, trip.Trip) error { return nil }

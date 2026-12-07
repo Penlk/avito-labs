@@ -100,6 +100,8 @@ func TestFinish(t *testing.T) {
 				)
 				if test.publishErr != nil {
 					events.EXPECT().PublishFailed(ctx, entity.Id(), test.publishErr).After(publish)
+				} else {
+					events.EXPECT().PublishSucceeded(ctx).After(publish)
 				}
 			}
 			got, err := finish.New(updater, getter, history, tx, events, pending, publisher).Finish(ctx, entity.Id())

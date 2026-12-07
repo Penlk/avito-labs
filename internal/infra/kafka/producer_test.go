@@ -110,7 +110,7 @@ func TestPublishTripCompletedRecord(t *testing.T) {
 		headers[header.Key] = string(header.Value)
 	}
 	if len(record.Headers) != 3 || headers["event_id"] != eventID || headers["event_type"] != expectedEventType ||
-		headers["content-type"] != "application/json" {
+		headers[contentTypeHeader] != jsonContentType {
 		t.Fatalf("unexpected headers: %v", record.Headers)
 	}
 }

@@ -83,6 +83,8 @@ func (u *usecase) Finish(
 
 	if err := u.eventPublisher.PublishTripCompleted(ctx, result); err != nil {
 		u.events.PublishFailed(ctx, result.Id(), err)
+	} else {
+		u.events.PublishSucceeded(ctx)
 	}
 	return result, nil
 }

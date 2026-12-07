@@ -6,3 +6,7 @@ import "context"
 type activeTripsCounter interface {
 	CountActive(ctx context.Context) (int64, error)
 }
+
+type consumerLagReader interface {
+	Lag(ctx context.Context) (int64, error)
+}

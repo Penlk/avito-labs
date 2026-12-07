@@ -12,7 +12,9 @@ package kafka_test
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
+	kadm "github.com/twmb/franz-go/pkg/kadm"
 	kgo "github.com/twmb/franz-go/pkg/kgo"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -58,4 +60,119 @@ func (mr *MockrecordProducerMockRecorder) ProduceSync(ctx any, records ...any) *
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx}, records...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProduceSync", reflect.TypeOf((*MockrecordProducer)(nil).ProduceSync), varargs...)
+}
+
+// MockpublishObserver is a mock of publishObserver interface.
+type MockpublishObserver struct {
+	ctrl     *gomock.Controller
+	recorder *MockpublishObserverMockRecorder
+	isgomock struct{}
+}
+
+// MockpublishObserverMockRecorder is the mock recorder for MockpublishObserver.
+type MockpublishObserverMockRecorder struct {
+	mock *MockpublishObserver
+}
+
+// NewMockpublishObserver creates a new mock instance.
+func NewMockpublishObserver(ctrl *gomock.Controller) *MockpublishObserver {
+	mock := &MockpublishObserver{ctrl: ctrl}
+	mock.recorder = &MockpublishObserverMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpublishObserver) EXPECT() *MockpublishObserverMockRecorder {
+	return m.recorder
+}
+
+// Published mocks base method.
+func (m *MockpublishObserver) Published(ctx context.Context, topic string, elapsed time.Duration) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Published", ctx, topic, elapsed)
+}
+
+// Published indicates an expected call of Published.
+func (mr *MockpublishObserverMockRecorder) Published(ctx, topic, elapsed any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Published", reflect.TypeOf((*MockpublishObserver)(nil).Published), ctx, topic, elapsed)
+}
+
+// MocklagClient is a mock of lagClient interface.
+type MocklagClient struct {
+	ctrl     *gomock.Controller
+	recorder *MocklagClientMockRecorder
+	isgomock struct{}
+}
+
+// MocklagClientMockRecorder is the mock recorder for MocklagClient.
+type MocklagClientMockRecorder struct {
+	mock *MocklagClient
+}
+
+// NewMocklagClient creates a new mock instance.
+func NewMocklagClient(ctrl *gomock.Controller) *MocklagClient {
+	mock := &MocklagClient{ctrl: ctrl}
+	mock.recorder = &MocklagClientMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MocklagClient) EXPECT() *MocklagClientMockRecorder {
+	return m.recorder
+}
+
+// FetchOffsets mocks base method.
+func (m *MocklagClient) FetchOffsets(ctx context.Context, group string) (kadm.OffsetResponses, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchOffsets", ctx, group)
+	ret0, _ := ret[0].(kadm.OffsetResponses)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchOffsets indicates an expected call of FetchOffsets.
+func (mr *MocklagClientMockRecorder) FetchOffsets(ctx, group any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchOffsets", reflect.TypeOf((*MocklagClient)(nil).FetchOffsets), ctx, group)
+}
+
+// ListEndOffsets mocks base method.
+func (m *MocklagClient) ListEndOffsets(ctx context.Context, topics ...string) (kadm.ListedOffsets, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx}
+	for _, a := range topics {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ListEndOffsets", varargs...)
+	ret0, _ := ret[0].(kadm.ListedOffsets)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListEndOffsets indicates an expected call of ListEndOffsets.
+func (mr *MocklagClientMockRecorder) ListEndOffsets(ctx any, topics ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx}, topics...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListEndOffsets", reflect.TypeOf((*MocklagClient)(nil).ListEndOffsets), varargs...)
+}
+
+// ListStartOffsets mocks base method.
+func (m *MocklagClient) ListStartOffsets(ctx context.Context, topics ...string) (kadm.ListedOffsets, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx}
+	for _, a := range topics {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ListStartOffsets", varargs...)
+	ret0, _ := ret[0].(kadm.ListedOffsets)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListStartOffsets indicates an expected call of ListStartOffsets.
+func (mr *MocklagClientMockRecorder) ListStartOffsets(ctx any, topics ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx}, topics...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListStartOffsets", reflect.TypeOf((*MocklagClient)(nil).ListStartOffsets), varargs...)
 }
