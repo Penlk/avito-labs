@@ -24,3 +24,9 @@ type statusHistoryAdder interface {
 type events interface {
 	Created(ctx context.Context, id uuid.UUID)
 }
+
+type processedCommands interface {
+	Lock(ctx context.Context, commandID uuid.UUID) error
+	GetTripID(ctx context.Context, commandID uuid.UUID) (uuid.UUID, bool, error)
+	Add(ctx context.Context, commandID, tripID uuid.UUID) error
+}

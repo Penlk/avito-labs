@@ -1,17 +1,18 @@
-# Trip Service — лабораторная работа 3
+# Trip Service — HTTP и gRPC
 
-HTTP API поездок и координат, PostgreSQL, наблюдаемость и сканер устаревших поездок.
+Лабораторная 4: HTTP и gRPC API поездок и координат, PostgreSQL, Kafka и наблюдаемость.
 Сканер выбирает кандидатов и ставит их в ограниченную очередь. Фиксированный пул воркеров
 отправляет запросы через Push-гейтвей; сохранение координаты отменяет ожидающую задачу.
 
-Полное условие: [лабораторная 3 — координаты, очередь и worker pool](docs/lab-03/README.md).
-В одном README собраны ТЗ, контракты и все действующие для неё требования из общих разделов курса.
+Условие: [лабораторная 4 — gRPC и события](https://github.com/course-go-autumn-2026/course/blob/main/homework/tasks/04-grpc-and-events/README.md).
+Отчёт о проверках и скриншот DLQ: [docs/pr/lab-04](docs/pr/lab-04/README.md).
 
 ## Запуск
 
 Нужны Go 1.27.0, Make, golangci-lint 2.14, Docker и
 [tripgoctl](https://github.com/course-go-autumn-2026/course-infra).
-Инструменты goose, oapi-codegen и mockgen закреплены в go.mod.
+Инструменты goose, oapi-codegen, mockgen и protobuf-плагины закреплены в go.mod.
+Для генерации gRPC также нужен `protoc` (`brew install protobuf`).
 
 ```sh
 tripgoctl cluster start
@@ -21,7 +22,7 @@ make migrate
 make run
 ```
 
-`environment.toml` выбирает lab 3 с PostgreSQL, observability и заглушкой Push Service.
+`environment.toml` выбирает lab 4 с PostgreSQL, observability, заглушкой Push Service и Redpanda.
 `tripgoctl` создаёт `.env`; адреса Jaeger, Grafana и Prometheus берём из
 `tripgoctl connect`. Сервис экспортирует телеметрию только в OTel Collector.
 
@@ -36,15 +37,54 @@ set -a
 HTTP_ADDR=127.0.0.1:18082 ./bin/trip-service
 ```
 
-SIGINT/SIGTERM запускает graceful shutdown: HTTP перестаёт принимать запросы,
-дожидается текущих, затем останавливается и выгружается телеметрия, после чего закрывается пул.
+SIGINT/SIGTERM запускает graceful shutdown: HTTP и gRPC перестают принимать запросы
+и одновременно дожидаются текущих. Затем останавливаются фоновые компоненты,
+выгружается телеметрия и закрывается пул БД. gRPC использует `GracefulStop`;
+при исчерпании общего бюджета серверы принудительно закрывают соединения.
 Общий предел — `SHUTDOWN_TIMEOUT`; превышение попадает в JSON-лог.
+
+## gRPC API
+
+`make run` запускает оба транспорта. Адрес gRPC задаётся обязательной переменной
+`GRPC_ADDR` (в `.env.example` — `:9091`). HTTP и gRPC используют одни и те же экземпляры usecase.
+
+Сервис `tripgo.trip.v1.TripService` предоставляет `CreateTrip`, `GetTrip`, `FinishTrip`,
+`AddPosition` и `ListPositions`. У `ListPositions` границы `from` и `to` включаются
+в результат, `limit=0` означает отсутствие ограничения. Фильтрация применяется
+к маршруту, полученному через существующий usecase.
+
+Включены стандартный `grpc.health.v1.Health` и reflection. Для проверки через
+`grpcurl` (`brew install grpcurl`) при адресе `:9091`:
+
+```sh
+grpcurl -plaintext localhost:9091 list
+grpcurl -plaintext -d '{"service":"tripgo.trip.v1.TripService"}' localhost:9091 grpc.health.v1.Health/Check
+grpcurl -plaintext -d '{"trip_id":"UUID_ПОЕЗДКИ"}' localhost:9091 tripgo.trip.v1.TripService/GetTrip
+```
+
+Доменные ошибки переводятся в gRPC-коды в `internal/grpc/domainerror`:
+
+| Ошибка | gRPC | HTTP |
+|---|---|---|
+| Валидация | `INVALID_ARGUMENT` | `400` |
+| `ErrTripNotFound` | `NOT_FOUND` | `404` |
+| `ErrTripCompleted` | `FAILED_PRECONDITION` | `409` |
+| `ErrDriverBusy` | `ALREADY_EXISTS` | `409` |
+| Прочее | `INTERNAL` | `500` |
+
+Внутренние детали сохраняются для серверного лога и не передаются клиенту.
+
+Unary interceptor'ы выполняются в порядке `Tracing → Logging → Metrics → Recover`.
+Входящие `traceparent` и `tracestate` читаются из gRPC metadata. Длительность
+вызовов экспортируется как `rpc.server.duration` в секундах с `rpc.method`
+и `rpc.grpc.status_code`; активные вызовы — как `rpc.server.active_requests`.
 
 ## Архитектура
 
 ```text
 cmd/service → config → container
                          ├─ http → usecase → domain
+                         ├─ grpc ──┘
                          ├─ repository → domain, ошибки usecase
                          └─ infra: postgres, transaction, telemetry
 
@@ -149,7 +189,8 @@ PostgreSQL → Scanner.Select → общая ограниченная Queue → 
 
 Воркер читает `Queue.Tasks()`, проверяет `Queue.Start(task)` и вызывает `Complete(task)` после обработки,
 включая ошибку или таймаут отправки.
-`Cancel(tripID)` логически отменяет старую задачу; её наличие в канале не разрешает отправку.
+`Cancel(tripID)` отменяет только ожидающую задачу; её наличие в канале не разрешает отправку.
+Для уже выполняющегося push дедупликация сохраняется до `Complete`: второй воркер не начнёт параллельный запрос.
 Задачи различаются по своей identity: отменённая задача и её завершение не затрагивают новую задачу той же поездки.
 После остановки сканер закрывает очередь, сохраняя возможность дочитать принятые задачи.
 `Queue.Len()` считает элементы канала, включая ещё не извлечённые отменённые задачи.
@@ -166,14 +207,146 @@ PostgreSQL → Scanner.Select → общая ограниченная Queue → 
 Повторных попыток и ожидания `Retry-After` в лабораторной 3 нет.
 
 Спан `positions.process` начинает новую трассу и связывается со сканом через link.
-Дочерний клиентский спан `push.request` передаётся Push Service через W3C `traceparent`.
+Внутри `push.request` создаётся клиентский спан `SendPush`; W3C `traceparent`
+и `tracestate` передаются Push Service через gRPC metadata.
 Метрики: `tripgo.position_requests{result=success|error}`, гистограмма
 `tripgo.position_requests.duration` в секундах, gauges `tripgo.position_requests.queue.size`
 и `tripgo.position_requests.workers.active`.
 
-При остановке контейнер завершает HTTP, останавливает сканер и закрывает очередь.
+При остановке контейнер завершает HTTP и gRPC, останавливает сканер и закрывает очередь.
 Воркеры дочитывают очередь в пределах общего `SHUTDOWN_TIMEOUT`; по дедлайну их контекст отменяется.
-Затем закрываются idle-соединения Push-клиента, телеметрия и пул БД.
+Затем закрываются gRPC-соединение Push-клиента, телеметрия и пул БД.
+
+Push-гейтвей использует только gRPC по `PUSH_GRPC_ADDR` из `.env` (`host:port`, без `http://`).
+HTTP-реализация удалена. Соединение и сгенерированный `PushServiceClient` создаются
+один раз в контейнере и переиспользуются всеми воркерами. Интерфейс `Push(ctx, Request)`
+и код usecase/пула воркеров сохранены; таймаут каждого RPC задаётся через `context.WithTimeout`.
+
+`InvalidArgument` переводится в `ErrInvalidRequest`, `Unavailable` — в `ErrUnavailable`,
+`ResourceExhausted` — в `TooManyRequests` с неизвестным `RetryAfter`,
+`DeadlineExceeded`/`Canceled` сохраняют соответствующую ошибку context.
+Исходный gRPC-статус сохраняется во всех обёрнутых ошибках, поэтому коды различимы
+в логах воркера. Метрика `rpc.client.duration` содержит `rpc.method` и `rpc.grpc.status_code`.
+Контракт `push.proto` не изменяется: локальный import path задаётся через `protoc --go_opt=M...`.
+
+## Kafka producer
+
+В контейнере один раз создаётся клиент `franz-go` и producer `TripEvents`.
+Метод `PublishTripCompleted(ctx, trip)` формирует JSON по `contracts/events/README.md`
+и синхронно публикует его в `TRIP_EVENTS_TOPIC` с ключом `trip_id` и заголовками
+`event_type`, `event_id`, `content-type`. Все времена — UTC, новый `event_id`
+генерируется один раз перед передачей записи Kafka-клиенту.
+
+Адреса брокеров задаются через `BROKER_BROKERS` списком `host:port` через запятую.
+Таймаут публикации — `BROKER_PUBLISH_TIMEOUT` (по умолчанию `1s`); учитывается
+и более ранний deadline вызывающего кода. Разрешена отмена отправки в полёте:
+ошибка по таймауту не гарантирует, что брокер не успел записать сообщение.
+Producer возвращает ошибку вызывающему коду, а клиент закрывается при остановке контейнера.
+
+`Finish` вызывает producer после успешного коммита для HTTP и gRPC. Ошибка публикации
+записывается в лог уровня `Error` с `trip_id` и учитывается в
+`tripgo.events.published{event_type="trip.completed", result="error"}`.
+Клиент получает успешный ответ: поездка уже завершена в БД.
+Событие может потеряться при сбое публикации или падении процесса между коммитом и отправкой;
+transactional outbox в этой лабораторной не реализован.
+Подтверждённая публикация увеличивает `tripgo.events.published{event_type="trip.completed", result="ok"}`.
+Каждый вызов producer, включая DLQ, измеряется в `messaging.publish.duration` с именем топика.
+Интеграционный тест producer создаёт временный топик со случайным именем,
+публикует и читает событие, затем удаляет только этот тестовый топик.
+
+## Kafka consumer
+
+| Топик | Сообщение | Ключ |
+|---|---|---|
+| `trip.events.v1` | JSON `TripCompletedEvent` | `trip_id` |
+| `trip.commands.v1` | JSON `CreateTripCommand` | `driver_id` |
+| `trip.commands.v1.dlq` | Исходная необработанная команда | Исходный ключ |
+
+Событие содержит заголовки `event_type`, `event_id`, `content-type=application/json`.
+Kafka-трассировка передаёт W3C `traceparent` и `tracestate` заголовками сообщения.
+Ключ команды направляет команды одного водителя в одну партицию для последовательной обработки.
+
+`Container.TripCommands` содержит отдельный инфраструктурный клиент группы
+`CONSUMER_GROUP`, подписанный на `TRIP_COMMANDS_TOPIC`. Автокоммит отключён.
+Новая группа начинает с начала доступных сообщений; группа с сохранёнными offsets
+продолжает с них. Клиент закрывается при остановке контейнера.
+
+- `Poll(ctx)` возвращает не более `CONSUMER_MAX_POLL_RECORDS` записей за вызов.
+  Результат — `kgo.Fetches`: записи сохраняют ключ, тело, заголовки, топик,
+  партицию и offset. Нужно проверять `fetches.Errors()`: ошибки отдельных партиций
+  могут вернуться вместе с доступными записями других партиций.
+- `Commit(ctx, records...)` синхронно сохраняет offsets переданных записей.
+  Таймаут — `BROKER_COMMIT_TIMEOUT`; более ранний deadline вызывающего кода сохраняется.
+  Для каждой партиции коммитить нужно по порядку: подтверждение более позднего offset
+  также подтверждает все предыдущие записи этой партиции.
+- Пока обрабатывается полученная порция, ребалансировка заблокирована.
+  После завершения обработки и коммитов всей порции нужно вызвать `AllowRebalance()`
+  перед следующим `Poll`. Этот вызов сам offsets не коммитит.
+- `Close()` освобождает блокировку ребалансировки и закрывает клиент без коммита.
+  Вызывать его нужно после завершения обработки записей; он также прерывает ожидающий `Poll`.
+  `CloseContext(ctx)` дополнительно ограничивает ожидание выхода из группы контекстом.
+
+`internal/consumer/tripcommands.Handler.Handle(ctx, record)` разбирает JSON-команду,
+проверяет обязательные поля, UUID, время `issued_at` в UTC, цену и координаты,
+создаёт доменную модель и передаёт её вместе с `command_id` в сценарий
+`create.NewCommand` через интерфейс. Готовый обработчик доступен в `Container.TripCommandHandler`.
+Неизвестные JSON-поля игнорируются; время начала поездки задаёт сервис, а не `issued_at`.
+Некорректная команда возвращает `ErrInvalidCommand`, ошибки usecase сохраняют исходную причину.
+Обработчик не коммитит offsets: это задача вызывающего цикла после успешной обработки.
+
+Сценарий создания по команде использует одну транзакцию `TxManager.Do`:
+блокирует `command_id`, проверяет `processed_commands`, создаёт поездку и историю
+общей SQL-частью обычного `Create`, затем сохраняет запись в inbox.
+При ошибке откатываются все три записи. Лог и счётчик создания вызываются после общего коммита.
+Повтор возвращает исходный `trip_id` с признаком `Duplicate`, не создавая поездку и историю повторно.
+Транзакционная advisory-блокировка сериализует одновременные доставки одного `command_id`;
+после commit/rollback она освобождается PostgreSQL. Репозиторий не позволяет брать её вне транзакции.
+
+При запуске серверов контейнер запускает `tripcommands.Runner`: `Poll → Handle → Commit → AllowRebalance`.
+В одной порции партиции распределяются между максимум `CONSUMER_WORKERS` обработчиками,
+а записи каждой партиции выполняются последовательно. После завершения порции одним вызовом
+коммитятся последние успешно обработанные записи каждой партиции, затем разрешается ребалансировка.
+Обработка и коммит порции ограничены `CONSUMER_BATCH_TIMEOUT`; он должен быть меньше
+`CONSUMER_REBALANCE_TIMEOUT`, который передаётся Kafka-клиенту.
+
+При graceful shutdown цикл прекращает читать и начинать новые сообщения, дожидается
+текущих обработок и коммита их offsets. При превышении общего `SHUTDOWN_TIMEOUT`
+контекст обработки принудительно отменяется; неподтверждённые записи допускают повторную доставку.
+Ошибки чтения логируются, цикл продолжает опрос с небольшой задержкой.
+Любая ошибка обработки, включая валидацию и сбой БД, отправляет исходные ключ и тело
+в `TRIP_COMMANDS_DLQ_TOPIC`. Заголовки дополняются `dlq.reason`, `dlq.error`,
+`dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at` (UTC).
+Причина — `invalid_command` для невалидного JSON/полей, `handler_error` для ошибки usecase.
+После подтверждения DLQ запись считается обработанной: offset коммитится, следующие команды продолжают выполняться.
+Отправка в DLQ логируется уровнем `Error`. Бизнес-ретраев в этой лабораторной нет.
+
+Если отправка в DLQ, коммит offset или обработка порции завершились ошибкой/таймаутом,
+consumer логирует сбой и возвращает позиции чтения к подтверждённым offsets через `SetOffsets`.
+Возврат выполняется в polling-горутине после завершения всех обработчиков и до `AllowRebalance`.
+Партиция без первого коммита возвращается к минимальному offset её записей в полученной порции.
+После паузы `CONSUMER_FETCH_RETRY_DELAY` цикл продолжает читать: перезапуск сервиса не требуется.
+При временной ошибке чтения Kafka-клиент переподключается автоматически. HTTP и gRPC продолжают работать.
+Повторная доставка после неудачного коммита безопасна благодаря inbox; возможны дубли в DLQ.
+Отмена общего контекста не отправляет команду в DLQ, а остановка прерывает паузу восстановления.
+
+Метрики: `tripgo.commands.consumed{result="ok"|"duplicate"|"dlq"}` и `tripgo.consumer.lag`.
+Lag — сумма разниц между концами партиций и подтверждёнными offsets группы; до первого
+коммита учитываются все доступные сообщения. При ошибке брокера gauge пропускает наблюдение,
+не подменяя неизвестный lag нулём. Запрос ограничен `BROKER_LAG_TIMEOUT`.
+
+Producer создаёт `SpanKindProducer`, обработчик команды — `SpanKindConsumer` и продолжает
+контекст из Kafka-заголовков. Без валидного `traceparent` начинается новый трейс.
+SQL-спаны команды вложены в consume-спан. Ошибки publish/consume помечают спан как ошибочный.
+
+Интеграционный тест на отдельном временном топике и группе проверяет ограничение
+порции, повторное чтение без коммита и продолжение со следующей записи после коммита.
+После теста удаляются только его временные топик и группа.
+Отдельный тест запускает полный цикл на двух партициях: три валидные команды, один дубль,
+битый JSON и конфликт водителя дают три поездки, три записи истории и три строки inbox.
+Обе ошибки оказываются в DLQ, команда после битой выполняется, offsets подтверждаются,
+lag становится нулевым; проверяются все результаты метрики потребления.
+Тест восстановления на реальных Kafka и PostgreSQL отменяет первый коммит: та же команда
+приходит повторно, следующая не пропускается, в БД остаётся по одной записи на команду, lag равен нулю.
 
 ## Наблюдаемость
 
@@ -272,8 +445,8 @@ make test
 make test-integration
 ```
 
-Описание PR, отчёт о проверках, JSON дашборда Grafana и скриншоты собраны в
-[`docs/pr/lab-03`](docs/pr/lab-03/README.md).
+Описание изменений, отчёт о проверках и скриншот DLQ собраны в
+[`docs/pr/lab-04`](docs/pr/lab-04/README.md).
 
 `make generate-api` отдельно генерирует модели и chi-маршруты из OpenAPI, включая ручки координат.
 `make generate` запускает эту генерацию и обновляет моки.
@@ -296,11 +469,13 @@ access-log с ID HTTP-спана и отдельная запись паники
 и восстановление после ошибки. Отдельный тест с `PeriodicReader` проверяет,
 что HTTP-гистограмма доходит до экспортера даже при ошибке подсчёта поездок.
 
-Интеграционные тесты отделены `//go:build integration`, используют PostgreSQL
-из `.env`, запускаются с `-race -count=2`. Каждый создаёт отдельную схему,
+Интеграционные тесты отделены `//go:build integration` и запускаются с `-race -count=2`.
+Тесты репозиториев используют PostgreSQL из `.env`; каждый создаёт отдельную схему,
 применяет существующие миграции и удаляет схему через Cleanup. Проверяются
 CRUD, ограничения, условное обновление, rollback обеих вставок, rollback
 при ошибке истории и откат завершения. Рабочие таблицы сервиса не очищаются.
+Push-гейтвей отдельно проверяется на заглушке из `PUSH_GRPC_ADDR`; тесты воркеров
+с БД используют локальный gRPC-сервер.
 Тестов, требующих `time.Sleep`, нет.
 
 Дополнительные команды: `make migrate-down`, `make migrate-status`,
@@ -316,6 +491,7 @@ CRUD, ограничения, условное обновление, rollback о
 | Переменная | Назначение |
 |---|---|
 | `HTTP_ADDR` | Адрес сервера |
+| `GRPC_ADDR` | Адрес gRPC-сервера |
 | `HTTP_READ_TIMEOUT`, `HTTP_READ_HEADER_TIMEOUT` | Таймауты чтения |
 | `HTTP_WRITE_TIMEOUT`, `HTTP_IDLE_TIMEOUT` | Таймауты записи и простоя |
 | `LOG_LEVEL` | debug, info, warn, error |
@@ -329,8 +505,21 @@ CRUD, ограничения, условное обновление, rollback о
 | `POSITION_STALE_AFTER` | Порог устаревания координат, по умолчанию `60s` |
 | `POSITION_QUEUE_SIZE` | Ёмкость очереди, по умолчанию `100` |
 | `POSITION_WORKERS` | Число воркеров, по умолчанию `4` |
-| `PUSH_HTTP_URL` | Базовый URL Push Service из `.env` от tripgoctl |
+| `PUSH_GRPC_ADDR` | Адрес gRPC Push Service из `.env` от tripgoctl |
 | `PUSH_REQUEST_TIMEOUT` | Таймаут одной попытки отправки, по умолчанию `1s` |
+| `BROKER_BROKERS` | Адреса Kafka/Redpanda из `.env`, через запятую |
+| `TRIP_EVENTS_TOPIC` | Топик событий завершения поездок |
+| `BROKER_PUBLISH_TIMEOUT` | Таймаут публикации события, по умолчанию `1s` |
+| `TRIP_COMMANDS_TOPIC` | Топик команд на создание поездки |
+| `TRIP_COMMANDS_DLQ_TOPIC` | Топик необработанных команд, `trip.commands.v1.dlq` |
+| `CONSUMER_GROUP` | Группа потребителей команд, в примере `trip-service` |
+| `CONSUMER_MAX_POLL_RECORDS` | Максимум записей в одной порции, по умолчанию `100` |
+| `BROKER_COMMIT_TIMEOUT` | Таймаут коммита offsets, по умолчанию `5s` |
+| `CONSUMER_WORKERS` | Максимум параллельно обрабатываемых партиций, по умолчанию `4` |
+| `CONSUMER_BATCH_TIMEOUT` | Время обработки и коммита порции, по умолчанию `30s`; меньше rebalance timeout |
+| `CONSUMER_REBALANCE_TIMEOUT` | Таймаут ребалансировки группы, по умолчанию `60s` |
+| `CONSUMER_FETCH_RETRY_DELAY` | Пауза после ошибки чтения или обработки порции, по умолчанию `250ms` |
+| `BROKER_LAG_TIMEOUT` | Таймаут запроса lag группы, по умолчанию `1s` |
 | `OTEL_RESOURCE_ATTRIBUTES` | service.namespace, deployment.environment; опционально service.version |
 | `OTEL_SERVICE_NAME` | Имя сервиса в телеметрии и логах |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Адрес коллектора, включая схему |

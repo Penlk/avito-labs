@@ -168,3 +168,71 @@ func (mr *MockeventsMockRecorder) Created(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Created", reflect.TypeOf((*Mockevents)(nil).Created), ctx, id)
 }
+
+// MockprocessedCommands is a mock of processedCommands interface.
+type MockprocessedCommands struct {
+	ctrl     *gomock.Controller
+	recorder *MockprocessedCommandsMockRecorder
+	isgomock struct{}
+}
+
+// MockprocessedCommandsMockRecorder is the mock recorder for MockprocessedCommands.
+type MockprocessedCommandsMockRecorder struct {
+	mock *MockprocessedCommands
+}
+
+// NewMockprocessedCommands creates a new mock instance.
+func NewMockprocessedCommands(ctrl *gomock.Controller) *MockprocessedCommands {
+	mock := &MockprocessedCommands{ctrl: ctrl}
+	mock.recorder = &MockprocessedCommandsMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockprocessedCommands) EXPECT() *MockprocessedCommandsMockRecorder {
+	return m.recorder
+}
+
+// Add mocks base method.
+func (m *MockprocessedCommands) Add(ctx context.Context, commandID, tripID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Add", ctx, commandID, tripID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Add indicates an expected call of Add.
+func (mr *MockprocessedCommandsMockRecorder) Add(ctx, commandID, tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Add", reflect.TypeOf((*MockprocessedCommands)(nil).Add), ctx, commandID, tripID)
+}
+
+// GetTripID mocks base method.
+func (m *MockprocessedCommands) GetTripID(ctx context.Context, commandID uuid.UUID) (uuid.UUID, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTripID", ctx, commandID)
+	ret0, _ := ret[0].(uuid.UUID)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetTripID indicates an expected call of GetTripID.
+func (mr *MockprocessedCommandsMockRecorder) GetTripID(ctx, commandID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTripID", reflect.TypeOf((*MockprocessedCommands)(nil).GetTripID), ctx, commandID)
+}
+
+// Lock mocks base method.
+func (m *MockprocessedCommands) Lock(ctx context.Context, commandID uuid.UUID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Lock", ctx, commandID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Lock indicates an expected call of Lock.
+func (mr *MockprocessedCommandsMockRecorder) Lock(ctx, commandID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Lock", reflect.TypeOf((*MockprocessedCommands)(nil).Lock), ctx, commandID)
+}

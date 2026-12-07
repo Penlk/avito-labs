@@ -13,6 +13,7 @@ type Config struct {
 	OTLPEndpoint string `env:"OTEL_EXPORTER_OTLP_ENDPOINT,notEmpty"`
 
 	HttpAddr        string        `env:"HTTP_ADDR,notEmpty"`
+	GRPCAddr        string        `env:"GRPC_ADDR,notEmpty"`
 	LogLevel        string        `env:"LOG_LEVEL,notEmpty"`
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT,notEmpty" validate:"gt=0"`
 
@@ -32,8 +33,22 @@ type Config struct {
 	PositionStaleAfter    time.Duration `env:"POSITION_STALE_AFTER" envDefault:"60s" validate:"gt=0"`
 	PositionQueueSize     int           `env:"POSITION_QUEUE_SIZE" envDefault:"100" validate:"gt=0"`
 	PositionWorkers       int           `env:"POSITION_WORKERS" envDefault:"4" validate:"gt=0"`
-	PushHTTPURL           string        `env:"PUSH_HTTP_URL,notEmpty" validate:"http_url"`
+	PushGRPCAddr          string        `env:"PUSH_GRPC_ADDR,notEmpty" validate:"hostname_port"`
 	PushRequestTimeout    time.Duration `env:"PUSH_REQUEST_TIMEOUT" envDefault:"1s" validate:"gt=0"`
+
+	BrokerBrokers            []string      `env:"BROKER_BROKERS,notEmpty" envSeparator:"," validate:"min=1,dive,hostname_port"`
+	TripEventsTopic          string        `env:"TRIP_EVENTS_TOPIC,notEmpty"`
+	BrokerPublishTimeout     time.Duration `env:"BROKER_PUBLISH_TIMEOUT" envDefault:"1s" validate:"gt=0"`
+	TripCommandsTopic        string        `env:"TRIP_COMMANDS_TOPIC,notEmpty"`
+	ConsumerGroup            string        `env:"CONSUMER_GROUP,notEmpty"`
+	ConsumerMaxPollRecords   int           `env:"CONSUMER_MAX_POLL_RECORDS" envDefault:"100" validate:"gt=0"`
+	BrokerCommitTimeout      time.Duration `env:"BROKER_COMMIT_TIMEOUT" envDefault:"5s" validate:"gt=0"`
+	ConsumerWorkers          int           `env:"CONSUMER_WORKERS" envDefault:"4" validate:"gt=0"`
+	ConsumerBatchTimeout     time.Duration `env:"CONSUMER_BATCH_TIMEOUT" envDefault:"30s" validate:"gt=0,ltfield=ConsumerRebalanceTimeout"`
+	ConsumerRebalanceTimeout time.Duration `env:"CONSUMER_REBALANCE_TIMEOUT" envDefault:"60s" validate:"gt=0"`
+	TripCommandsDLQTopic     string        `env:"TRIP_COMMANDS_DLQ_TOPIC,notEmpty"`
+	ConsumerFetchRetryDelay  time.Duration `env:"CONSUMER_FETCH_RETRY_DELAY" envDefault:"250ms" validate:"gt=0"`
+	BrokerLagTimeout         time.Duration `env:"BROKER_LAG_TIMEOUT" envDefault:"1s" validate:"gt=0"`
 }
 
 func NewConfig() (*Config, error) {

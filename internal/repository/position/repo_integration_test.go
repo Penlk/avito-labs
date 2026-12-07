@@ -37,6 +37,14 @@ func (noopEvents) PositionSaved(context.Context) {}
 
 func (noopEvents) Completed(context.Context, uuid.UUID) {}
 
+func (noopEvents) PublishFailed(context.Context, uuid.UUID, error) {}
+
+func (noopEvents) PublishSucceeded(context.Context) {}
+
+type noopPublisher struct{}
+
+func (noopPublisher) PublishTripCompleted(context.Context, trip.Trip) error { return nil }
+
 func database(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv("DATABASE_URL")
