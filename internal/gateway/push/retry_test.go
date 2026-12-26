@@ -66,7 +66,7 @@ func TestRetryingPushRetryAfter(t *testing.T) {
 				var first *pushv1.SendPushRequest
 				value := "2"
 				if date {
-					value = time.Now().Add(2 * time.Second).Format(http.TimeFormat)
+					value = time.Now().UTC().Add(2 * time.Second).Format(http.TimeFormat)
 				}
 				gomock.InOrder(
 					client.EXPECT().SendPush(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(

@@ -46,6 +46,41 @@ func TestBackoff(t *testing.T) {
 	}
 }
 
+func TestOperationResultAtCancellation(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		t.Run(map[bool]string{false: "confirmed success", true: "failed operation"}[failure], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				calls := 0
+				err := policy(t, 0).Do(ctx, func(context.Context) error {
+					calls++
+					<-ctx.Done()
+					if failure {
+						return errors.New("operation failed")
+					}
+					return nil
+				}, func(error) Decision {
+					t.Error("canceled operation was classified for retry")
+					return Decision{Retry: true}
+				})
+				if calls != 1 || ctx.Err() == nil {
+					t.Fatalf("calls=%d context=%v", calls, ctx.Err())
+				}
+				if failure && !errors.Is(err, context.DeadlineExceeded) || !failure && err != nil {
+					t.Fatalf("unexpected result: %v", err)
+				}
+			})
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := policy(t, 0).Do(ctx, func(context.Context) error { cancel(); return nil }, func(error) Decision { t.Fatal("success was classified for retry"); return Decision{} })
+	if err != nil {
+		t.Fatalf("confirmed success became cancellation: %v", err)
+	}
+}
+
 func TestAttempts(t *testing.T) {
 	for _, tt := range []struct {
 		name      string

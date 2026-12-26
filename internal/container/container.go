@@ -201,7 +201,7 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	c.outboxWorker, err = outboxworker.New(outboxRepository, transaction.NewTxManager(c.pool, cfg.OutboxBatchTimeout),
-		c.TripEvents, brokerRetry, outboxMetrics, outboxworker.Options{PollInterval: cfg.OutboxPollInterval, BatchSize: cfg.OutboxBatchSize}, c.Logger)
+		c.TripEvents, brokerRetry, outboxMetrics, outboxworker.Options{PollInterval: cfg.OutboxPollInterval, BatchSize: cfg.OutboxBatchSize, BatchTimeout: cfg.OutboxBatchTimeout}, c.Logger)
 	if err != nil {
 		return err
 	}

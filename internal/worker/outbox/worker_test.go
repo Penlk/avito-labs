@@ -43,14 +43,14 @@ func TestPoll(t *testing.T) {
 				txCtx, cancel := context.WithCancel(ctx)
 				defer cancel()
 				committed := false
-				tx.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, fn func(context.Context) error) error {
+				tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, fn func(context.Context) error) error {
 					if err := fn(txCtx); err != nil {
 						return err
 					}
 					committed = tt.commitErr == nil
 					return tt.commitErr
 				})
-				read := store.EXPECT().Pending(txCtx, 10).Return([]domain.Event{event}, tt.readErr)
+				read := store.EXPECT().Pending(txCtx, 1).Return([]domain.Event{event}, tt.readErr)
 				if tt.readErr == nil {
 					sent := publisher.EXPECT().PublishEvent(txCtx, event).Return(tt.publishErr).After(read)
 					if tt.publishErr != nil {
@@ -62,13 +62,13 @@ func TestPoll(t *testing.T) {
 				}
 				want := errors.Join(tt.readErr, tt.saveErr, tt.commitErr)
 				if want == nil {
-					observer.EXPECT().Published(ctx, event, tt.publishErr).Do(func(context.Context, domain.Event, error) {
+					observer.EXPECT().Published(gomock.Any(), event, tt.publishErr).Do(func(context.Context, domain.Event, error) {
 						if !committed {
 							t.Error("reported before commit")
 						}
 					})
 				}
-				worker, err := outbox.New(store, tx, publisher, backoff, observer, outbox.Options{PollInterval: time.Second, BatchSize: 10}, logger())
+				worker, err := outbox.New(store, tx, publisher, backoff, observer, outbox.Options{PollInterval: time.Second, BatchSize: 1, BatchTimeout: time.Minute}, logger())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -86,11 +86,11 @@ func TestPollCancellation(t *testing.T) {
 	store, tx, publisher := NewMockstore(ctrl), NewMocktxManager(ctrl), NewMockpublisher(ctrl)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	tx.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
+	tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 	event := domain.Event{ID: uuid.New()}
-	store.EXPECT().Pending(ctx, 1).Return([]domain.Event{event}, nil)
-	publisher.EXPECT().PublishEvent(ctx, event).DoAndReturn(func(context.Context, domain.Event) error { cancel(); return context.Canceled })
-	worker, err := outbox.New(store, tx, publisher, NewMockbackoff(ctrl), NewMockobserver(ctrl), outbox.Options{PollInterval: time.Second, BatchSize: 1}, logger())
+	store.EXPECT().Pending(gomock.Any(), 1).Return([]domain.Event{event}, nil)
+	publisher.EXPECT().PublishEvent(gomock.Any(), event).DoAndReturn(func(context.Context, domain.Event) error { cancel(); return context.Canceled })
+	worker, err := outbox.New(store, tx, publisher, NewMockbackoff(ctrl), NewMockobserver(ctrl), outbox.Options{PollInterval: time.Second, BatchSize: 1, BatchTimeout: time.Minute}, logger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestRunPollsAndStops(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		calls := 0
-		tx.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+		tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
 			calls++
 			err := fn(ctx)
 			if calls == 2 {
@@ -114,8 +114,8 @@ func TestRunPollsAndStops(t *testing.T) {
 			}
 			return err
 		}).Times(2)
-		store.EXPECT().Pending(ctx, 1).Return(nil, nil).Times(2)
-		worker, err := outbox.New(store, tx, NewMockpublisher(ctrl), NewMockbackoff(ctrl), NewMockobserver(ctrl), outbox.Options{PollInterval: time.Second, BatchSize: 1}, logger())
+		store.EXPECT().Pending(gomock.Any(), 1).Return(nil, nil).Times(2)
+		worker, err := outbox.New(store, tx, NewMockpublisher(ctrl), NewMockbackoff(ctrl), NewMockobserver(ctrl), outbox.Options{PollInterval: time.Second, BatchSize: 1, BatchTimeout: time.Minute}, logger())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,9 +128,76 @@ func TestRunPollsAndStops(t *testing.T) {
 }
 
 func TestInvalidOptions(t *testing.T) {
-	for _, options := range []outbox.Options{{PollInterval: 0, BatchSize: 1}, {PollInterval: time.Second, BatchSize: 0}} {
+	for _, options := range []outbox.Options{{PollInterval: 0, BatchSize: 1, BatchTimeout: time.Minute}, {PollInterval: time.Second, BatchSize: 0, BatchTimeout: time.Minute}, {PollInterval: time.Second, BatchSize: 1}} {
 		if _, err := outbox.New(nil, nil, nil, nil, nil, options, logger()); err == nil {
 			t.Fatal("invalid options accepted")
 		}
 	}
+}
+
+func TestPollKeepsProgressWhenBudgetExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		store, tx, publisher := NewMockstore(ctrl), NewMocktxManager(ctrl), NewMockpublisher(ctrl)
+		observer := NewMockobserver(ctrl)
+		events := []domain.Event{{ID: uuid.New()}, {ID: uuid.New()}, {ID: uuid.New()}}
+		committed := 0
+		staged := false
+		tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+			staged = false
+			if err := fn(ctx); err != nil {
+				return err
+			}
+			if staged {
+				committed++
+			}
+			return nil
+		}).Times(5)
+		store.EXPECT().Pending(gomock.Any(), 1).DoAndReturn(func(context.Context, int) ([]domain.Event, error) {
+			if committed == len(events) {
+				return nil, nil
+			}
+			return events[committed : committed+1], nil
+		}).Times(5)
+		calls := map[uuid.UUID]int{}
+		publisher.EXPECT().PublishEvent(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, event domain.Event) error {
+			calls[event.ID]++
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+				return nil
+			}
+		}).Times(4)
+		store.EXPECT().MarkPublished(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id uuid.UUID) error {
+			if id != events[committed].ID {
+				t.Error("incorrect event marked published")
+			}
+			staged = true
+			return nil
+		}).Times(3)
+		observer.EXPECT().Published(gomock.Any(), gomock.Any(), nil).Do(func(_ context.Context, event domain.Event, _ error) {
+			if committed == 0 || event.ID != events[committed-1].ID {
+				t.Error("reported before event commit")
+			}
+		}).Times(3)
+		worker, err := outbox.New(store, tx, publisher, NewMockbackoff(ctrl), observer, outbox.Options{PollInterval: time.Second, BatchSize: 3, BatchTimeout: 250 * time.Millisecond}, logger())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.Poll(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("first poll: %v", err)
+		}
+		if committed != 2 {
+			t.Fatalf("lost progress after deadline: committed=%d", committed)
+		}
+		if err := worker.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if committed != 3 || calls[events[0].ID] != 1 || calls[events[1].ID] != 1 || calls[events[2].ID] != 2 {
+			t.Fatalf("remaining event did not advance: committed=%d calls=%v", committed, calls)
+		}
+	})
 }

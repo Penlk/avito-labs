@@ -42,11 +42,11 @@ func (p *Policy) Do(ctx context.Context, operation func(context.Context) error, 
 			return err
 		}
 		err := operation(ctx)
-		if cause := ctx.Err(); cause != nil {
-			return cause
-		}
 		if err == nil {
 			return nil
+		}
+		if cause := ctx.Err(); cause != nil {
+			return cause
 		}
 		if attempt+1 >= p.config.MaxAttempts {
 			return err

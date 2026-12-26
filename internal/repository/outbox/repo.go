@@ -61,7 +61,7 @@ func (r *Repository) Pending(ctx context.Context, limit int) ([]domain.Event, er
    WHERE earlier.aggregate_type=e.aggregate_type AND earlier.aggregate_id=e.aggregate_id
      AND earlier.published_at IS NULL AND (earlier.created_at, earlier.id) < (e.created_at, e.id)
  )
- ORDER BY e.created_at, e.id
+ ORDER BY e.next_attempt_at, e.created_at, e.id
  LIMIT $1 FOR UPDATE OF e SKIP LOCKED`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("select pending outbox events: %w", err)

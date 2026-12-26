@@ -133,7 +133,7 @@ func newWorker(t *testing.T, pool *pgxpool.Pool, publisher publishFunc, batch in
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := worker.New(repository.NewRepository(pool, queryTimeout), transaction.NewTxManager(pool, 10*time.Second), publisher, backoff, noopEvents{}, worker.Options{PollInterval: time.Second, BatchSize: batch}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	value, err := worker.New(repository.NewRepository(pool, queryTimeout), transaction.NewTxManager(pool, 10*time.Second), publisher, backoff, noopEvents{}, worker.Options{PollInterval: time.Second, BatchSize: batch, BatchTimeout: 10 * time.Second}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,5 +260,73 @@ func TestParallelPublishersSkipLocked(t *testing.T) {
 				t.Fatalf("published=%d error=%v", count, err)
 			}
 		})
+	}
+}
+
+func TestPollCancellationKeepsCommittedEvents(t *testing.T) {
+	pool := database(t)
+	start := time.Now().Add(-time.Hour)
+	ids := []uuid.UUID{
+		insertEvent(t, pool, uuid.New(), start),
+		insertEvent(t, pool, uuid.New(), start.Add(time.Second)),
+		insertEvent(t, pool, uuid.New(), start.Add(2*time.Second)),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := map[uuid.UUID]int{}
+	total := 0
+	publisher := newWorker(t, pool, func(_ context.Context, event domain.Event) error {
+		total++
+		calls[event.ID]++
+		if total == 2 {
+			cancel()
+			return context.Canceled
+		}
+		return nil
+	}, 3)
+	if err := publisher.Poll(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first poll: %v", err)
+	}
+	var published int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM outbox_events WHERE published_at IS NOT NULL`).Scan(&published); err != nil || published != 1 {
+		t.Fatalf("committed progress lost: published=%d err=%v", published, err)
+	}
+	if err := publisher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM outbox_events WHERE published_at IS NOT NULL`).Scan(&published); err != nil || published != 3 {
+		t.Fatalf("remaining events not published: published=%d err=%v", published, err)
+	}
+	if calls[ids[0]] != 1 || calls[ids[1]] != 2 || calls[ids[2]] != 1 {
+		t.Fatalf("already committed event was resent: %v", calls)
+	}
+}
+
+func TestDueRetriesDoNotStarveOtherTrips(t *testing.T) {
+	pool := database(t)
+	start := time.Now().Add(-time.Hour)
+	first := insertEvent(t, pool, uuid.New(), start)
+	second := insertEvent(t, pool, uuid.New(), start.Add(time.Second))
+	var sent []uuid.UUID
+	publisher := newWorker(t, pool, func(_ context.Context, event domain.Event) error {
+		sent = append(sent, event.ID)
+		return errors.New("broker unavailable")
+	}, 1)
+	if err := publisher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The failed oldest event becomes due again, after the untouched second event.
+	if _, err := pool.Exec(t.Context(), `UPDATE outbox_events SET next_attempt_at=clock_timestamp() WHERE id=$1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := publisher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || sent[0] != first || sent[1] != second {
+		t.Fatalf("old retry starved a different trip: %v", sent)
+	}
+	var attempts int
+	if err := pool.QueryRow(t.Context(), `SELECT sum(attempts) FROM outbox_events`).Scan(&attempts); err != nil || attempts != 2 {
+		t.Fatalf("failed attempts lost: %d %v", attempts, err)
 	}
 }
