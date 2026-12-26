@@ -90,6 +90,14 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 }
 
 func (c *Container) build(ctx context.Context, cfg *config.Config) error {
+	pushRetry, err := cfg.PushRetry.Policy()
+	if err != nil {
+		return fmt.Errorf("push retry policy: %w", err)
+	}
+	brokerRetry, err := cfg.BrokerRetry.Policy()
+	if err != nil {
+		return fmt.Errorf("broker retry policy: %w", err)
+	}
 	plConfig, err := pgxpool.ParseConfig(cfg.DatabaseUrl)
 	if err != nil {
 		return errors.New("invalid DATABASE_URL")
@@ -139,6 +147,9 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 		kgo.SeedBrokers(cfg.BrokerBrokers...),
 		// Honor publication deadlines even when a produce request is already in flight.
 		kgo.AllowIdempotentProduceCancellation(),
+		// Application backoff controls retries where the protocol permits it.
+		kgo.RecordRetries(0),
+		kgo.UnknownTopicRetries(0),
 	)
 	if err != nil {
 		return fmt.Errorf("create Kafka client: %w", err)
@@ -154,7 +165,8 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	kafkaTracer := c.telemetry.Traces.Tracer("tripgo/kafka")
-	observedProducer := kafka.NewObservedProducer(broker, kafkaMetrics, kafkaTracer)
+	observedProducer := kafka.NewRetryingProducer(
+		kafka.NewObservedProducer(broker, kafkaMetrics, kafkaTracer), brokerRetry)
 	c.TripEvents = kafka.NewProducer(observedProducer, cfg.TripEventsTopic, cfg.BrokerPublishTimeout)
 	dlq := kafka.NewDeadLetterPublisher(observedProducer, cfg.TripCommandsDLQTopic, cfg.BrokerPublishTimeout)
 	c.TripCommands, err = kafka.NewConsumer(kafka.ConsumerOptions{
@@ -215,6 +227,7 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	pushConn, err := grpc.NewClient(cfg.PushGRPCAddr,
+		grpc.WithDisableRetry(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithChainUnaryInterceptor(
 			grpcmiddleware.ClientTracing(c.telemetry.Traces.Tracer("tripgo/grpc")),
@@ -228,7 +241,8 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 			c.Logger.WarnContext(ctx, "close push connection", "error", err)
 		}
 	}
-	pushGateway := push.NewGateway(pushv1.NewPushServiceClient(pushConn), cfg.PushRequestTimeout)
+	pushClient := push.NewRetryingClient(pushv1.NewPushServiceClient(pushConn), pushRetry)
+	pushGateway := push.NewGateway(pushClient, cfg.PushRequestTimeout)
 	worker, err := positions.NewWorker(pushGateway, cfg.PushRequestTimeout, c.Logger,
 		c.telemetry.Metrics.Meter("tripgo/positions"), c.telemetry.Traces.Tracer("tripgo/positions"))
 	if err != nil {

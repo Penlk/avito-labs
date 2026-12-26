@@ -1,10 +1,13 @@
 package config
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/go-playground/validator/v10"
+
+	"github.com/Penlk/avito-labs/internal/infra/retry"
 )
 
 type Config struct {
@@ -35,6 +38,8 @@ type Config struct {
 	PositionWorkers       int           `env:"POSITION_WORKERS" envDefault:"4" validate:"gt=0"`
 	PushGRPCAddr          string        `env:"PUSH_GRPC_ADDR,notEmpty" validate:"hostname_port"`
 	PushRequestTimeout    time.Duration `env:"PUSH_REQUEST_TIMEOUT" envDefault:"1s" validate:"gt=0"`
+	PushRetry             RetryConfig   `envPrefix:"PUSH_"`
+	BrokerRetry           RetryConfig   `envPrefix:"BROKER_"`
 
 	BrokerBrokers            []string      `env:"BROKER_BROKERS,notEmpty" envSeparator:"," validate:"min=1,dive,hostname_port"`
 	TripEventsTopic          string        `env:"TRIP_EVENTS_TOPIC,notEmpty"`
@@ -51,6 +56,21 @@ type Config struct {
 	BrokerLagTimeout         time.Duration `env:"BROKER_LAG_TIMEOUT" envDefault:"1s" validate:"gt=0"`
 }
 
+type RetryConfig struct {
+	MaxAttempts int           `env:"RETRY_MAX_ATTEMPTS" envDefault:"3" validate:"gt=0"`
+	Initial     time.Duration `env:"BACKOFF_INITIAL" envDefault:"100ms" validate:"gt=0"`
+	Max         time.Duration `env:"BACKOFF_MAX" envDefault:"2s" validate:"gtefield=Initial"`
+	Multiplier  float64       `env:"BACKOFF_MULTIPLIER" envDefault:"2.0" validate:"gte=1"`
+	Jitter      float64       `env:"BACKOFF_JITTER" envDefault:"0.2" validate:"gte=0,lte=1"`
+}
+
+func (c RetryConfig) Policy() (*retry.Policy, error) {
+	return retry.New(retry.Config{
+		MaxAttempts: c.MaxAttempts, Initial: c.Initial, Max: c.Max,
+		Multiplier: c.Multiplier, Jitter: c.Jitter,
+	})
+}
+
 func NewConfig() (*Config, error) {
 	cfg := &Config{}
 	if err := env.Parse(cfg); err != nil {
@@ -59,6 +79,12 @@ func NewConfig() (*Config, error) {
 
 	if err := validator.New().Struct(cfg); err != nil {
 		return nil, err
+	}
+	if _, err := cfg.PushRetry.Policy(); err != nil {
+		return nil, fmt.Errorf("PUSH retry: %w", err)
+	}
+	if _, err := cfg.BrokerRetry.Policy(); err != nil {
+		return nil, fmt.Errorf("BROKER retry: %w", err)
 	}
 	return cfg, nil
 }

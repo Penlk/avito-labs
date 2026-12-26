@@ -10,6 +10,7 @@ import (
 )
 
 func TestWorkerConfig(t *testing.T) {
+	const jitterEnv = "PUSH_BACKOFF_JITTER"
 	example, err := os.ReadFile("../../.env.example")
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +35,14 @@ func TestWorkerConfig(t *testing.T) {
 		{"PUSH_GRPC_ADDR", "http://localhost:9095"},
 		{"PUSH_GRPC_ADDR", ""},
 		{"GRPC_ADDR", ""},
+		{"PUSH_RETRY_MAX_ATTEMPTS", "0"},
+		{"PUSH_BACKOFF_INITIAL", "0s"},
+		{"PUSH_BACKOFF_MAX", "1ms"},
+		{"PUSH_BACKOFF_MULTIPLIER", "0.5"},
+		{"PUSH_BACKOFF_MULTIPLIER", "+Inf"},
+		{jitterEnv, "NaN"},
+		{jitterEnv, "1.1"},
+		{jitterEnv, "-0.1"},
 	} {
 		t.Run(test.key+"="+test.value, func(t *testing.T) {
 			t.Setenv(test.key, test.value)
@@ -112,6 +121,11 @@ func TestBrokerConfig(t *testing.T) {
 		{rebalanceTimeoutEnv, "30s"},
 		{publishTimeoutEnv, "0s"},
 		{publishTimeoutEnv, "-1s"},
+		{"BROKER_RETRY_MAX_ATTEMPTS", "0"},
+		{"BROKER_BACKOFF_INITIAL", "0s"},
+		{"BROKER_BACKOFF_MAX", "1ms"},
+		{"BROKER_BACKOFF_MULTIPLIER", "0.5"},
+		{"BROKER_BACKOFF_JITTER", "1.1"},
 	} {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
 			t.Setenv(tt.key, tt.value)
