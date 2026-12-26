@@ -1,0 +1,7 @@
+scenario,branch,fail_rate,latency_ms,timeout_s,queued,success,error,mean_task_ms,peak_active_sampled,peak_queue_sampled,dropped,grpc_total,grpc_ok,grpc_deadline_exceeded,grpc_resource_exhausted,grpc_unavailable,ids_1_attempt,ids_2_attempts,ids_3_attempts,success_after_retry,allowed,canceled
+default,homework/04,0.5,2000,1,24,0,24,1000.701,4,20,0,24,0,24,0,0,24,0,0,0,,
+default,homework/05,0.5,2000,1,24,0,24,1004.002,4,20,0,24,0,24,0,0,24,0,0,0,24,0
+long,homework/04,0.5,2000,5,24,13,11,2003.676,4,20,0,24,13,0,0,11,24,0,0,0,,
+long,homework/05,0.5,2000,5,24,19,5,3068.819,4,20,0,39,19,5,0,15,14,5,5,5,39,0
+fast,homework/04,0.5,0,1,80,22,58,0.787,0,0,0,80,22,0,40,18,80,0,0,0,,
+fast,homework/05,0.5,0,1,80,71,9,250.437,4,68,0,142,71,0,1,70,39,20,21,32,142,0
