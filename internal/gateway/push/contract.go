@@ -12,3 +12,7 @@ import (
 type pushClient interface {
 	SendPush(ctx context.Context, req *pushv1.SendPushRequest, opts ...grpc.CallOption) (*pushv1.SendPushResponse, error)
 }
+
+type tokenLimiter interface {
+	Wait(ctx context.Context) error
+}

@@ -35,6 +35,7 @@ import (
 	"github.com/Penlk/avito-labs/internal/infra/kafka"
 	"github.com/Penlk/avito-labs/internal/infra/postgres"
 	transaction "github.com/Penlk/avito-labs/internal/infra/postgres/transaction"
+	"github.com/Penlk/avito-labs/internal/infra/ratelimit"
 	"github.com/Penlk/avito-labs/internal/infra/telemetry"
 	positionrepo "github.com/Penlk/avito-labs/internal/repository/position"
 	commandrepo "github.com/Penlk/avito-labs/internal/repository/processedcommand"
@@ -241,7 +242,16 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 			c.Logger.WarnContext(ctx, "close push connection", "error", err)
 		}
 	}
-	pushClient := push.NewRetryingClient(pushv1.NewPushServiceClient(pushConn), pushRetry)
+	pushLimiter, err := ratelimit.New(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst)
+	if err != nil {
+		return err
+	}
+	limitedPush, err := push.NewLimitedClient(pushv1.NewPushServiceClient(pushConn), pushLimiter,
+		c.telemetry.Metrics.Meter("tripgo/push"))
+	if err != nil {
+		return err
+	}
+	pushClient := push.NewRetryingClient(limitedPush, pushRetry)
 	pushGateway := push.NewGateway(pushClient, cfg.PushRequestTimeout)
 	worker, err := positions.NewWorker(pushGateway, cfg.PushRequestTimeout, c.Logger,
 		c.telemetry.Metrics.Meter("tripgo/positions"), c.telemetry.Traces.Tracer("tripgo/positions"))

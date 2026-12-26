@@ -61,3 +61,41 @@ func (mr *MockpushClientMockRecorder) SendPush(ctx, req any, opts ...any) *gomoc
 	varargs := append([]any{ctx, req}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SendPush", reflect.TypeOf((*MockpushClient)(nil).SendPush), varargs...)
 }
+
+// MocktokenLimiter is a mock of tokenLimiter interface.
+type MocktokenLimiter struct {
+	ctrl     *gomock.Controller
+	recorder *MocktokenLimiterMockRecorder
+	isgomock struct{}
+}
+
+// MocktokenLimiterMockRecorder is the mock recorder for MocktokenLimiter.
+type MocktokenLimiterMockRecorder struct {
+	mock *MocktokenLimiter
+}
+
+// NewMocktokenLimiter creates a new mock instance.
+func NewMocktokenLimiter(ctrl *gomock.Controller) *MocktokenLimiter {
+	mock := &MocktokenLimiter{ctrl: ctrl}
+	mock.recorder = &MocktokenLimiterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MocktokenLimiter) EXPECT() *MocktokenLimiterMockRecorder {
+	return m.recorder
+}
+
+// Wait mocks base method.
+func (m *MocktokenLimiter) Wait(ctx context.Context) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Wait", ctx)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Wait indicates an expected call of Wait.
+func (mr *MocktokenLimiterMockRecorder) Wait(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Wait", reflect.TypeOf((*MocktokenLimiter)(nil).Wait), ctx)
+}

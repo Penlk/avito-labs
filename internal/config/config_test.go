@@ -10,7 +10,11 @@ import (
 )
 
 func TestWorkerConfig(t *testing.T) {
-	const jitterEnv = "PUSH_BACKOFF_JITTER"
+	const (
+		jitterEnv = "PUSH_BACKOFF_JITTER"
+		rpsEnv    = "PUSH_RATE_LIMIT_RPS"
+		burstEnv  = "PUSH_RATE_LIMIT_BURST"
+	)
 	example, err := os.ReadFile("../../.env.example")
 	if err != nil {
 		t.Fatal(err)
@@ -22,6 +26,8 @@ func TestWorkerConfig(t *testing.T) {
 	}
 	t.Setenv("POSITION_WORKERS", "")
 	t.Setenv("PUSH_REQUEST_TIMEOUT", "")
+	t.Setenv(rpsEnv, "")
+	t.Setenv(burstEnv, "")
 	cfg, err := config.NewConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -29,9 +35,25 @@ func TestWorkerConfig(t *testing.T) {
 	if cfg.PositionWorkers != 4 || cfg.PushRequestTimeout != time.Second {
 		t.Fatal("unexpected worker defaults")
 	}
+	if cfg.PushRateLimitRPS != 10 || cfg.PushRateLimitBurst != 4 {
+		t.Fatal("unexpected rate limit defaults")
+	}
+	t.Setenv(rpsEnv, "7")
+	t.Setenv(burstEnv, "2")
+	cfg, err = config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PushRateLimitRPS != 7 || cfg.PushRateLimitBurst != 2 {
+		t.Fatal("rate limit overrides were ignored")
+	}
 	for _, test := range []struct{ key, value string }{
 		{"POSITION_WORKERS", "0"},
 		{"PUSH_REQUEST_TIMEOUT", "0s"},
+		{rpsEnv, "0"},
+		{rpsEnv, "-1"},
+		{burstEnv, "0"},
+		{burstEnv, "-1"},
 		{"PUSH_GRPC_ADDR", "http://localhost:9095"},
 		{"PUSH_GRPC_ADDR", ""},
 		{"GRPC_ADDR", ""},

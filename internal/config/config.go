@@ -38,6 +38,8 @@ type Config struct {
 	PositionWorkers       int           `env:"POSITION_WORKERS" envDefault:"4" validate:"gt=0"`
 	PushGRPCAddr          string        `env:"PUSH_GRPC_ADDR,notEmpty" validate:"hostname_port"`
 	PushRequestTimeout    time.Duration `env:"PUSH_REQUEST_TIMEOUT" envDefault:"1s" validate:"gt=0"`
+	PushRateLimitRPS      int           `env:"PUSH_RATE_LIMIT_RPS" envDefault:"10" validate:"gt=0"`
+	PushRateLimitBurst    int           `env:"PUSH_RATE_LIMIT_BURST" envDefault:"4" validate:"gt=0"`
 	PushRetry             RetryConfig   `envPrefix:"PUSH_"`
 	BrokerRetry           RetryConfig   `envPrefix:"BROKER_"`
 
