@@ -32,3 +32,7 @@ type events interface {
 type pendingRequests interface {
 	Cancel(tripID uuid.UUID)
 }
+
+type outboxWriter interface {
+	AddTripCompleted(ctx context.Context, value trip.Trip) error
+}

@@ -18,11 +18,13 @@ type usecase struct {
 	txManager       txManager
 	historyAdder    statusHistoryAdder
 	pendingRequests pendingRequests
+	outboxWriter    outboxWriter
 }
 
 func New(
 	stateUpdater stateUpdater, tripGetter tripGetter,
 	historyAdder statusHistoryAdder, txManager txManager, events events, pendingRequests pendingRequests,
+	outboxWriter outboxWriter,
 ) *usecase {
 	return &usecase{
 		events:          events,
@@ -31,6 +33,7 @@ func New(
 		historyAdder:    historyAdder,
 		txManager:       txManager,
 		pendingRequests: pendingRequests,
+		outboxWriter:    outboxWriter,
 	}
 }
 
@@ -69,6 +72,9 @@ func (u *usecase) Finish(
 		if err != nil {
 			return err
 		}
+		if err := u.outboxWriter.AddTripCompleted(txCtx, updated); err != nil {
+			return fmt.Errorf("save trip completed event: %w", err)
+		}
 		result = updated
 		return nil
 	})
@@ -77,5 +83,6 @@ func (u *usecase) Finish(
 	}
 	u.pendingRequests.Cancel(id)
 	u.events.Completed(ctx, result.Id())
+
 	return result, nil
 }

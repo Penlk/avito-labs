@@ -40,49 +40,71 @@ func TestQueueCapacityAndCompletion(t *testing.T) {
 	}
 }
 
-func TestQueueCancellationDoesNotAffectNewTask(t *testing.T) {
-	for _, started := range []bool{false, true} {
-		name := "waiting"
-		if started {
-			name = "in flight"
-		}
-		t.Run(name, func(t *testing.T) {
-			queue, err := positions.NewQueue(2)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(queue.Close)
-			entity := candidate(t)
-			span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
-			ctx := trace.ContextWithSpanContext(t.Context(), span)
-			if queue.TryAdd(ctx, entity) != positions.Queued {
-				t.Fatal("first task was not queued")
-			}
-			old := <-queue.Tasks()
-			if old.SpanContext().TraceID() != span.TraceID() || old.SpanContext().SpanID() != span.SpanID() {
-				t.Fatal("task lost its trace context")
-			}
-			if started && !queue.Start(old) {
-				t.Fatal("first task did not start")
-			}
-			queue.Cancel(entity.Id())
-			if queue.TryAdd(ctx, entity) != positions.Queued || queue.Start(old) {
-				t.Fatal("canceled task was confused with a new task for the same trip")
-			}
-			current := <-queue.Tasks()
-			if !queue.Start(current) {
-				t.Fatal("new task did not start")
-			}
-			queue.Complete(old)
-			if queue.TryAdd(ctx, entity) != positions.Duplicate {
-				t.Fatal("completion of old task removed new task")
-			}
-			queue.Complete(current)
-			if queue.TryAdd(ctx, entity) != positions.Queued {
-				t.Fatal("completed task remained in deduplication state")
-			}
-		})
+func TestQueueCancellationDoesNotAffectNewWaitingTask(t *testing.T) {
+	queue, err := positions.NewQueue(2)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(queue.Close)
+	entity := candidate(t)
+	span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
+	ctx := trace.ContextWithSpanContext(t.Context(), span)
+	if queue.TryAdd(ctx, entity) != positions.Queued {
+		t.Fatal("first task was not queued")
+	}
+	old := <-queue.Tasks()
+	if old.SpanContext().TraceID() != span.TraceID() || old.SpanContext().SpanID() != span.SpanID() {
+		t.Fatal("task lost its trace context")
+	}
+	queue.Cancel(entity.Id())
+	if queue.TryAdd(ctx, entity) != positions.Queued || queue.Start(old) {
+		t.Fatal("canceled waiting task was confused with a new task for the same trip")
+	}
+	current := <-queue.Tasks()
+	if !queue.Start(current) {
+		t.Fatal("new task did not start")
+	}
+	queue.Complete(old)
+	if queue.TryAdd(ctx, entity) != positions.Duplicate {
+		t.Fatal("completion of canceled task removed new task")
+	}
+	queue.Complete(current)
+	if queue.TryAdd(ctx, entity) != positions.Queued {
+		t.Fatal("completed task remained in deduplication state")
+	}
+}
+
+func TestQueueCancellationKeepsInFlightDeduplication(t *testing.T) {
+	queue, err := positions.NewQueue(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(queue.Close)
+	entity := candidate(t)
+	if queue.TryAdd(t.Context(), entity) != positions.Queued {
+		t.Fatal("task was not queued")
+	}
+	old := <-queue.Tasks()
+	if !queue.Start(old) {
+		t.Fatal("task did not start")
+	}
+	queue.Cancel(entity.Id())
+	if queue.TryAdd(t.Context(), entity) != positions.Duplicate || queue.Len() != 0 {
+		t.Fatal("Cancel allowed a second push before the in-flight task completed")
+	}
+	queue.Complete(old)
+	if queue.TryAdd(t.Context(), entity) != positions.Queued {
+		t.Fatal("trip cannot be enqueued after push completes")
+	}
+	current := <-queue.Tasks()
+	if !queue.Start(current) {
+		t.Fatal("new task did not start")
+	}
+	queue.Complete(old)
+	if queue.TryAdd(t.Context(), entity) != positions.Duplicate {
+		t.Fatal("late completion of old task removed new task")
+	}
+	queue.Complete(current)
 }
 
 func TestQueueConcurrentDeduplication(t *testing.T) {

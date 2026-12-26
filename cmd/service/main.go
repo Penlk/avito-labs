@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -32,16 +31,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	app.Logger.InfoContext(ctx, "service started", "address", cfg.HttpAddr)
-	served := make(chan error, 1)
-	go func() { served <- app.Server.ListenAndServe() }()
-	select {
-	case err = <-served:
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
-		}
-	case <-ctx.Done():
-	}
+	app.Logger.InfoContext(ctx, "service started", "http_address", cfg.HttpAddr, "grpc_address", cfg.GRPCAddr)
+	err = app.Serve(ctx)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	err = errors.Join(err, app.Close(shutdownCtx))

@@ -17,22 +17,26 @@ type usecase struct {
 func (u *usecase) Create(ctx context.Context, trip domain.Trip) (domain.Trip, error) {
 	var result domain.Trip
 	err := u.txManager.Do(ctx, func(txCtx context.Context) error {
-		created, err := u.tripCreator.Create(txCtx, trip)
-		if err != nil {
-			return err
-		}
-		err = u.historyAdder.AddStatusHistory(txCtx, created.Id(), nil, trip.State().String())
-		if err != nil {
-			return err
-		}
-		result = created
-		return nil
+		var err error
+		result, err = u.create(txCtx, trip)
+		return err
 	})
 	if err != nil {
 		return domain.Trip{}, fmt.Errorf("create trip: %w", err)
 	}
 	u.events.Created(ctx, result.Id())
 	return result, nil
+}
+
+func (u *usecase) create(ctx context.Context, trip domain.Trip) (domain.Trip, error) {
+	created, err := u.tripCreator.Create(ctx, trip)
+	if err != nil {
+		return domain.Trip{}, err
+	}
+	if err := u.historyAdder.AddStatusHistory(ctx, created.Id(), nil, trip.State().String()); err != nil {
+		return domain.Trip{}, err
+	}
+	return created, nil
 }
 
 func New(tripCreator tripCreator, historyAdder statusHistoryAdder, txManager txManager, events events) *usecase {

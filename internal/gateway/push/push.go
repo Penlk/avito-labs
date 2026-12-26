@@ -1,76 +1,83 @@
 package push
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel/propagation"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
-	"github.com/Penlk/avito-labs/internal/http/request"
-)
-
-const (
-	pushServiceEndPoint = "/api/v1/push"
-	contentType         = "application/json"
+	pushv1 "github.com/Penlk/avito-labs/internal/generated/push/v1"
 )
 
 type gateway struct {
-	client   *http.Client
-	endpoint string
+	client  pushClient
+	timeout time.Duration
 }
 
-func NewGateway(baseURL string, timeout time.Duration) *gateway {
-	return &gateway{
-		client:   &http.Client{Timeout: timeout},
-		endpoint: strings.TrimRight(baseURL, "/") + pushServiceEndPoint,
-	}
+func NewGateway(client pushClient, timeout time.Duration) *gateway {
+	return &gateway{client: client, timeout: timeout}
 }
 
-func (g *gateway) Push(ctx context.Context, pushRequest Request) (Response, error) {
-	body, err := json.Marshal(pushRequest)
+func (g *gateway) Push(ctx context.Context, request Request) (Response, error) {
+	body, err := toProto(request)
 	if err != nil {
-		return Response{}, fmt.Errorf("encode push request: %w", err)
+		return Response{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint, bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	response, err := g.client.SendPush(ctx, body)
 	if err != nil {
-		return Response{}, fmt.Errorf("create push request: %w", err)
+		return Response{}, mapError(err)
 	}
-	req.Header.Set("Content-Type", contentType)
-	propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(req.Header))
+	if response == nil || response.AcceptedAt == nil {
+		return Response{}, fmt.Errorf("decode push response: accepted_at is required")
+	}
+	if err := response.AcceptedAt.CheckValid(); err != nil {
+		return Response{}, fmt.Errorf("decode push response: invalid accepted_at: %w", err)
+	}
+	return Response{MessageId: response.MessageId, AcceptedAt: response.AcceptedAt.AsTime()}, nil
+}
 
-	response, err := g.client.Do(req)
-	if err != nil {
-		return Response{}, fmt.Errorf("send push request: %w", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-
-	switch response.StatusCode {
-	case http.StatusAccepted:
-		var result Response
-		if err := request.DecodeJSON(response.Body, &result); err != nil {
-			return Response{}, fmt.Errorf("decode push response: %w", err)
-		}
-		return result, nil
-	case http.StatusBadRequest:
-		return Response{}, fmt.Errorf("push service returned HTTP %d: %w", response.StatusCode, ErrInvalidRequest)
-	case http.StatusTooManyRequests:
-		var retryAfter time.Time
-		delay, err := time.ParseDuration(response.Header.Get("Retry-After") + "s")
-		if err == nil && delay >= 0 {
-			retryAfter = time.Now().Add(delay)
-		}
-		return Response{}, TooManyRequests{RetryAfter: retryAfter}
+func toProto(request Request) (*pushv1.SendPushRequest, error) {
+	var kind pushv1.PushKind
+	switch request.Kind {
+	case requestPositionKind:
+		kind = pushv1.PushKind_PUSH_KIND_REQUEST_POSITION
+	case "TRIP_CREATED":
+		kind = pushv1.PushKind_PUSH_KIND_TRIP_CREATED
+	case "TRIP_COMPLETED":
+		kind = pushv1.PushKind_PUSH_KIND_TRIP_COMPLETED
 	default:
-		if response.StatusCode >= http.StatusInternalServerError && response.StatusCode < 600 {
-			return Response{}, fmt.Errorf("push service returned HTTP %d: %w", response.StatusCode, ErrUnavailable)
-		}
-		return Response{}, fmt.Errorf("unexpected push service status: HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("unknown push kind %q: %w", request.Kind, ErrInvalidRequest)
 	}
+	result := &pushv1.SendPushRequest{
+		RequestId: request.RequestId, RecipientId: request.RecipientId, Kind: kind,
+		Data: map[string]string{"trip_id": request.Data.TripId.String()},
+	}
+	if request.Title != nil {
+		result.Title = *request.Title
+	}
+	if request.Body != nil {
+		result.Body = *request.Body
+	}
+	return result, nil
 }
 
-func (g *gateway) Close() { g.client.CloseIdleConnections() }
+func mapError(err error) error {
+	switch status.Code(err) {
+	case codes.InvalidArgument:
+		return fmt.Errorf("send push: %w: %w", ErrInvalidRequest, err)
+	case codes.Unavailable:
+		return fmt.Errorf("send push: %w: %w", ErrUnavailable, err)
+	case codes.ResourceExhausted:
+		return fmt.Errorf("send push: %w: %w", TooManyRequests{}, err)
+	case codes.DeadlineExceeded:
+		return fmt.Errorf("send push: %w: %w", context.DeadlineExceeded, err)
+	case codes.Canceled:
+		return fmt.Errorf("send push: %w: %w", context.Canceled, err)
+	default:
+		return fmt.Errorf("send push: %w", err)
+	}
+}
