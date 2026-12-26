@@ -148,6 +148,9 @@ func TestBrokerConfig(t *testing.T) {
 		{"BROKER_BACKOFF_MAX", "1ms"},
 		{"BROKER_BACKOFF_MULTIPLIER", "0.5"},
 		{"BROKER_BACKOFF_JITTER", "1.1"},
+		{"OUTBOX_POLL_INTERVAL", "0s"},
+		{"OUTBOX_BATCH_SIZE", "0"},
+		{"OUTBOX_BATCH_TIMEOUT", "0s"},
 	} {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
 			t.Setenv(tt.key, tt.value)

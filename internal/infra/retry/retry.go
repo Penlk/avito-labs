@@ -55,7 +55,7 @@ func (p *Policy) Do(ctx context.Context, operation func(context.Context) error, 
 		if !decision.Retry {
 			return err
 		}
-		delay := p.delay(attempt, rand.Float64()) // #nosec G404 -- jitter is not security-sensitive.
+		delay := p.Delay(attempt)
 		if decision.Delay != nil {
 			delay = max(0, *decision.Delay)
 		}
@@ -63,6 +63,12 @@ func (p *Policy) Do(ctx context.Context, operation func(context.Context) error, 
 			return err
 		}
 	}
+}
+
+// Delay returns backoff after a failure, starting at attempt zero.
+// Persisted retries can keep using this capped delay after MaxAttempts.
+func (p *Policy) Delay(attempt int) time.Duration {
+	return p.delay(max(0, attempt), rand.Float64()) // #nosec G404 -- jitter is not security-sensitive.
 }
 
 func (p *Policy) delay(attempt int, random float64) time.Duration {

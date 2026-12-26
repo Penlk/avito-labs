@@ -27,14 +27,12 @@ type txManager interface {
 
 type events interface {
 	Completed(ctx context.Context, id uuid.UUID)
-	PublishFailed(ctx context.Context, id uuid.UUID, err error)
-	PublishSucceeded(ctx context.Context)
 }
 
 type pendingRequests interface {
 	Cancel(tripID uuid.UUID)
 }
 
-type eventPublisher interface {
-	PublishTripCompleted(ctx context.Context, value trip.Trip) error
+type outboxWriter interface {
+	AddTripCompleted(ctx context.Context, value trip.Trip) error
 }

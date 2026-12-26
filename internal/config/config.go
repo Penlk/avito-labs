@@ -56,6 +56,9 @@ type Config struct {
 	TripCommandsDLQTopic     string        `env:"TRIP_COMMANDS_DLQ_TOPIC,notEmpty"`
 	ConsumerFetchRetryDelay  time.Duration `env:"CONSUMER_FETCH_RETRY_DELAY" envDefault:"250ms" validate:"gt=0"`
 	BrokerLagTimeout         time.Duration `env:"BROKER_LAG_TIMEOUT" envDefault:"1s" validate:"gt=0"`
+	OutboxPollInterval       time.Duration `env:"OUTBOX_POLL_INTERVAL" envDefault:"1s" validate:"gt=0"`
+	OutboxBatchSize          int           `env:"OUTBOX_BATCH_SIZE" envDefault:"100" validate:"gt=0"`
+	OutboxBatchTimeout       time.Duration `env:"OUTBOX_BATCH_TIMEOUT" envDefault:"2m" validate:"gt=0"`
 }
 
 type RetryConfig struct {

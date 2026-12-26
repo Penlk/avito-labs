@@ -208,30 +208,6 @@ func (mr *MockeventsMockRecorder) Completed(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Completed", reflect.TypeOf((*Mockevents)(nil).Completed), ctx, id)
 }
 
-// PublishFailed mocks base method.
-func (m *Mockevents) PublishFailed(ctx context.Context, id uuid.UUID, err error) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "PublishFailed", ctx, id, err)
-}
-
-// PublishFailed indicates an expected call of PublishFailed.
-func (mr *MockeventsMockRecorder) PublishFailed(ctx, id, err any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishFailed", reflect.TypeOf((*Mockevents)(nil).PublishFailed), ctx, id, err)
-}
-
-// PublishSucceeded mocks base method.
-func (m *Mockevents) PublishSucceeded(ctx context.Context) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "PublishSucceeded", ctx)
-}
-
-// PublishSucceeded indicates an expected call of PublishSucceeded.
-func (mr *MockeventsMockRecorder) PublishSucceeded(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishSucceeded", reflect.TypeOf((*Mockevents)(nil).PublishSucceeded), ctx)
-}
-
 // MockpendingRequests is a mock of pendingRequests interface.
 type MockpendingRequests struct {
 	ctrl     *gomock.Controller
@@ -268,40 +244,40 @@ func (mr *MockpendingRequestsMockRecorder) Cancel(tripID any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Cancel", reflect.TypeOf((*MockpendingRequests)(nil).Cancel), tripID)
 }
 
-// MockeventPublisher is a mock of eventPublisher interface.
-type MockeventPublisher struct {
+// MockoutboxWriter is a mock of outboxWriter interface.
+type MockoutboxWriter struct {
 	ctrl     *gomock.Controller
-	recorder *MockeventPublisherMockRecorder
+	recorder *MockoutboxWriterMockRecorder
 	isgomock struct{}
 }
 
-// MockeventPublisherMockRecorder is the mock recorder for MockeventPublisher.
-type MockeventPublisherMockRecorder struct {
-	mock *MockeventPublisher
+// MockoutboxWriterMockRecorder is the mock recorder for MockoutboxWriter.
+type MockoutboxWriterMockRecorder struct {
+	mock *MockoutboxWriter
 }
 
-// NewMockeventPublisher creates a new mock instance.
-func NewMockeventPublisher(ctrl *gomock.Controller) *MockeventPublisher {
-	mock := &MockeventPublisher{ctrl: ctrl}
-	mock.recorder = &MockeventPublisherMockRecorder{mock}
+// NewMockoutboxWriter creates a new mock instance.
+func NewMockoutboxWriter(ctrl *gomock.Controller) *MockoutboxWriter {
+	mock := &MockoutboxWriter{ctrl: ctrl}
+	mock.recorder = &MockoutboxWriterMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockeventPublisher) EXPECT() *MockeventPublisherMockRecorder {
+func (m *MockoutboxWriter) EXPECT() *MockoutboxWriterMockRecorder {
 	return m.recorder
 }
 
-// PublishTripCompleted mocks base method.
-func (m *MockeventPublisher) PublishTripCompleted(ctx context.Context, value trip.Trip) error {
+// AddTripCompleted mocks base method.
+func (m *MockoutboxWriter) AddTripCompleted(ctx context.Context, value trip.Trip) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PublishTripCompleted", ctx, value)
+	ret := m.ctrl.Call(m, "AddTripCompleted", ctx, value)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// PublishTripCompleted indicates an expected call of PublishTripCompleted.
-func (mr *MockeventPublisherMockRecorder) PublishTripCompleted(ctx, value any) *gomock.Call {
+// AddTripCompleted indicates an expected call of AddTripCompleted.
+func (mr *MockoutboxWriterMockRecorder) AddTripCompleted(ctx, value any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishTripCompleted", reflect.TypeOf((*MockeventPublisher)(nil).PublishTripCompleted), ctx, value)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddTripCompleted", reflect.TypeOf((*MockoutboxWriter)(nil).AddTripCompleted), ctx, value)
 }

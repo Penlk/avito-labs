@@ -93,3 +93,43 @@ func (mr *MockconsumerLagReaderMockRecorder) Lag(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Lag", reflect.TypeOf((*MockconsumerLagReader)(nil).Lag), ctx)
 }
+
+// MockoutboxStats is a mock of outboxStats interface.
+type MockoutboxStats struct {
+	ctrl     *gomock.Controller
+	recorder *MockoutboxStatsMockRecorder
+	isgomock struct{}
+}
+
+// MockoutboxStatsMockRecorder is the mock recorder for MockoutboxStats.
+type MockoutboxStatsMockRecorder struct {
+	mock *MockoutboxStats
+}
+
+// NewMockoutboxStats creates a new mock instance.
+func NewMockoutboxStats(ctrl *gomock.Controller) *MockoutboxStats {
+	mock := &MockoutboxStats{ctrl: ctrl}
+	mock.recorder = &MockoutboxStatsMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockoutboxStats) EXPECT() *MockoutboxStatsMockRecorder {
+	return m.recorder
+}
+
+// Stats mocks base method.
+func (m *MockoutboxStats) Stats(arg0 context.Context) (int64, float64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Stats", arg0)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(float64)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// Stats indicates an expected call of Stats.
+func (mr *MockoutboxStatsMockRecorder) Stats(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stats", reflect.TypeOf((*MockoutboxStats)(nil).Stats), arg0)
+}

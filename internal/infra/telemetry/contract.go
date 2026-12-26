@@ -10,3 +10,7 @@ type activeTripsCounter interface {
 type consumerLagReader interface {
 	Lag(ctx context.Context) (int64, error)
 }
+
+type outboxStats interface {
+	Stats(context.Context) (int64, float64, error)
+}

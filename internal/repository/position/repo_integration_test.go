@@ -43,7 +43,7 @@ func (noopEvents) PublishSucceeded(context.Context) {}
 
 type noopPublisher struct{}
 
-func (noopPublisher) PublishTripCompleted(context.Context, trip.Trip) error { return nil }
+func (noopPublisher) AddTripCompleted(context.Context, trip.Trip) error { return nil }
 
 func database(t *testing.T) *pgxpool.Pool {
 	t.Helper()

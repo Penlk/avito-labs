@@ -19,12 +19,12 @@ const completedStatus = "completed"
 func TestFinish(t *testing.T) {
 	failed := errors.New("storage failed")
 	for _, test := range []struct {
-		name                                                        string
-		completed                                                   bool
-		readErr, updateErr, historyErr, commitErr, publishErr, want error
+		name                                                       string
+		completed                                                  bool
+		readErr, updateErr, historyErr, commitErr, outboxErr, want error
 	}{
 		{name: "success"},
-		{name: "publish failed", publishErr: failed},
+		{name: "outbox failed", outboxErr: failed, want: failed},
 		{name: completedStatus, completed: true, want: domain.ErrTripCompleted},
 		{name: "missing", readErr: domain.ErrTripNotFound, want: domain.ErrTripNotFound},
 		{name: "update", updateErr: failed, want: failed},
@@ -37,7 +37,7 @@ func TestFinish(t *testing.T) {
 			updater, getter := NewMockstateUpdater(ctrl), NewMocktripGetter(ctrl)
 			history, tx, events := NewMockstatusHistoryAdder(ctrl), NewMocktxManager(ctrl), NewMockevents(ctrl)
 			pending := NewMockpendingRequests(ctrl)
-			publisher := NewMockeventPublisher(ctrl)
+			writer := NewMockoutboxWriter(ctrl)
 			entity, err := domain.NewTrip(uuid.New(), uuid.New(), vo.Coordinates{}, vo.Price{}, vo.Coordinates{})
 			if err != nil {
 				t.Fatal(err)
@@ -69,7 +69,18 @@ func TestFinish(t *testing.T) {
 					}).After(read)
 				if test.updateErr == nil {
 					from := "active"
-					history.EXPECT().AddStatusHistory(txCtx, entity.Id(), &from, completedStatus).Return(test.historyErr).After(update)
+					savedHistory := history.EXPECT().AddStatusHistory(txCtx, entity.Id(), &from, completedStatus).Return(test.historyErr).After(update)
+					if test.historyErr == nil {
+						writer.EXPECT().AddTripCompleted(txCtx, gomock.Any()).DoAndReturn(func(_ context.Context, value domain.Trip) error {
+							if committed {
+								t.Error("outbox written after transaction commit")
+							}
+							if value.Id() != entity.Id() || value.FinishedAt() == nil {
+								t.Fatal("invalid outbox trip")
+							}
+							return test.outboxErr
+						}).After(savedHistory)
+					}
 				} else if errors.Is(test.updateErr, finish.ErrTripNotUpdated) {
 					completed := *entity
 					if err := completed.Finish(time.Now()); err != nil {
@@ -79,16 +90,6 @@ func TestFinish(t *testing.T) {
 				}
 			}
 			if test.want == nil {
-				publish := publisher.EXPECT().PublishTripCompleted(ctx, gomock.Any()).DoAndReturn(
-					func(_ context.Context, value domain.Trip) error {
-						if !committed {
-							t.Error("event published before transaction commit")
-						}
-						if value.Id() != entity.Id() || value.State().String() != completedStatus || value.FinishedAt() == nil {
-							t.Fatal("published trip is not completed")
-						}
-						return test.publishErr
-					})
 				gomock.InOrder(
 					pending.EXPECT().Cancel(entity.Id()).Do(func(uuid.UUID) {
 						if !committed {
@@ -96,15 +97,9 @@ func TestFinish(t *testing.T) {
 						}
 					}),
 					events.EXPECT().Completed(ctx, entity.Id()),
-					publish,
 				)
-				if test.publishErr != nil {
-					events.EXPECT().PublishFailed(ctx, entity.Id(), test.publishErr).After(publish)
-				} else {
-					events.EXPECT().PublishSucceeded(ctx).After(publish)
-				}
 			}
-			got, err := finish.New(updater, getter, history, tx, events, pending, publisher).Finish(ctx, entity.Id())
+			got, err := finish.New(updater, getter, history, tx, events, pending, writer).Finish(ctx, entity.Id())
 			if !errors.Is(err, test.want) {
 				t.Fatalf("err=%v want=%v", err, test.want)
 			}

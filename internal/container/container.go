@@ -37,6 +37,7 @@ import (
 	transaction "github.com/Penlk/avito-labs/internal/infra/postgres/transaction"
 	"github.com/Penlk/avito-labs/internal/infra/ratelimit"
 	"github.com/Penlk/avito-labs/internal/infra/telemetry"
+	outboxrepo "github.com/Penlk/avito-labs/internal/repository/outbox"
 	positionrepo "github.com/Penlk/avito-labs/internal/repository/position"
 	commandrepo "github.com/Penlk/avito-labs/internal/repository/processedcommand"
 	triprepo "github.com/Penlk/avito-labs/internal/repository/trip"
@@ -45,10 +46,14 @@ import (
 	createusecase "github.com/Penlk/avito-labs/internal/usecase/trip/create"
 	finishusecase "github.com/Penlk/avito-labs/internal/usecase/trip/finish"
 	getusecase "github.com/Penlk/avito-labs/internal/usecase/trip/get"
+	outboxworker "github.com/Penlk/avito-labs/internal/worker/outbox"
 	"github.com/Penlk/avito-labs/internal/worker/positions"
 )
 
 type Container struct {
+	outboxWorker       *outboxworker.Worker
+	outboxCancel       context.CancelFunc
+	outboxDone         chan struct{}
 	Server             *http.Server
 	GRPCServer         *grpctransport.Server
 	TripEvents         *kafka.Producer
@@ -190,7 +195,17 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	getTrip := getusecase.New(repository)
-	finishTrip := finishusecase.New(repository, repository, repository, txManager, events, queue, c.TripEvents)
+	outboxRepository := outboxrepo.NewRepository(c.pool, cfg.DatabaseQueryTimeout)
+	outboxMetrics, err := telemetry.NewOutboxMetrics(c.telemetry.Metrics.Meter("tripgo/outbox"), outboxRepository, events)
+	if err != nil {
+		return err
+	}
+	c.outboxWorker, err = outboxworker.New(outboxRepository, transaction.NewTxManager(c.pool, cfg.OutboxBatchTimeout),
+		c.TripEvents, brokerRetry, outboxMetrics, outboxworker.Options{PollInterval: cfg.OutboxPollInterval, BatchSize: cfg.OutboxBatchSize}, c.Logger)
+	if err != nil {
+		return err
+	}
+	finishTrip := finishusecase.New(repository, repository, repository, txManager, events, queue, outboxRepository)
 	createPosition := createpositionusecase.New(txManager, positionRepository, repository, queue, events)
 	listPositions := getpositionusecase.New(txManager, positionRepository)
 	handler := transport.NewRouter(
@@ -281,6 +296,12 @@ func (c *Container) build(ctx context.Context, cfg *config.Config) error {
 
 func (c *Container) Serve(ctx context.Context) error {
 	c.startCommandConsumer(ctx)
+	if c.outboxWorker != nil {
+		outboxCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		c.outboxCancel = cancel
+		c.outboxDone = make(chan struct{})
+		go func() { defer close(c.outboxDone); c.outboxWorker.Run(outboxCtx) }()
+	}
 	results := make(chan error, 2)
 	go func() {
 		err := c.Server.ListenAndServe()
@@ -396,6 +417,14 @@ func (c *Container) Close(ctx context.Context) error {
 	if c.TripCommands != nil {
 		if closeErr := c.TripCommands.CloseContext(ctx); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close trip command consumer: %w", closeErr))
+		}
+	}
+	if c.outboxCancel != nil {
+		c.outboxCancel()
+		select {
+		case <-c.outboxDone:
+		case <-ctx.Done():
+			err = errors.Join(err, fmt.Errorf("stop outbox publisher: %w", ctx.Err()))
 		}
 	}
 	// Metric callbacks need the database during the final collection.
